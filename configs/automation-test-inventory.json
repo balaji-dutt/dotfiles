@@ -779,6 +779,30 @@
       "rationale": "Container copies are checked against Git-tracked host sources and mirror cleanup rules rather than duplicate behavioral suites."
     },
     {
+      "id": "opencode-plugin-runtime",
+      "classification": "owned",
+      "paths": ["assets/opencode-plugin-smoke.py"],
+      "owner": {"kind": "repository", "name": "isolated OpenCode plugin runtime harness"},
+      "languages": ["python"],
+      "platforms": ["linux", "macos", "wsl2"],
+      "risk": "critical",
+      "side_effects": ["filesystem", "network", "process"],
+      "test_layers": ["contract", "integration", "unit"],
+      "coverage": {
+        "suite_id": "opencode-plugin-runtime",
+        "status": "covered",
+        "work_item": "dots-2urg",
+        "test_paths": ["tests/test_opencode_plugin_runtime.py"],
+        "behavior_requirements": [
+          {"id": "failure-refuse-untrusted-artifacts", "kind": "failure", "description": "Refuse non-public acquisition origins, mismatched integrity, unsafe archives and changed prepared files without execution.", "status": "covered", "test_paths": ["tests/test_opencode_plugin_runtime.py"]},
+          {"id": "safety-client-and-container-isolation", "kind": "safety", "description": "Scrub child environments, require explicit local Unix endpoints and helper-free Docker configuration, and refuse unsafe mounts or host privileges before startup.", "status": "covered", "test_paths": ["tests/test_opencode_plugin_runtime.py"]},
+          {"id": "safety-owned-cleanup-and-bounds", "kind": "safety", "description": "Bound child output and deadlines, stop only owned quiescent containers, and retain evidence when ownership or shutdown is unknown.", "status": "covered", "test_paths": ["tests/test_opencode_plugin_runtime.py"]},
+          {"id": "success-offline-contracts-and-frozen-locks", "kind": "success", "description": "Verify frozen public dependency locks and fixture-only replay, cancellation, disposal and permission observation contracts without Docker or network access.", "status": "covered", "test_paths": ["tests/test_opencode_plugin_runtime.py"]}
+        ]
+      },
+      "rationale": "The registered suite is offline. Real Docker helper discovery and exact OpenCode loader, tool, permission and reload evidence require the separate opt-in smoke; those results do not qualify personal plugins or native fleet platforms."
+    },
+    {
       "id": "peer-env",
       "classification": "owned",
       "paths": ["assets/peer-env"],

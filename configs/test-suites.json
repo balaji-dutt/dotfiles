@@ -439,6 +439,13 @@
       "requires": ["bash"]
     },
     {
+      "id": "opencode-plugin-runtime",
+      "suites": ["fast", "integration"],
+      "argv": ["{python}", "-m", "unittest", "tests.test_opencode_plugin_runtime"],
+      "covers": ["tests/test_opencode_plugin_runtime.py"],
+      "requires": ["node"]
+    },
+    {
       "id": "opencode-profile-posix",
       "suites": ["platform", "render"],
       "argv": ["{python}", "-m", "unittest", "tests.test_opencode_profile_refresh.OpenCodeProfileRefreshTests"],

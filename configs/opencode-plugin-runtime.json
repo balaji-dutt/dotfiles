@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "image": {
+    "tag": "node:24.21.0-bookworm-slim",
+    "index_digest": "sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20",
+    "platform_digests": {
+      "amd64": "sha256:51b1100cc2a83d370c6a60952e3f2989c8a43159d0e38586e090f3b3326efefd",
+      "arm64": "sha256:ba6b7d0ee561d9d49deb99e2b93c98632cc287b6cca1a6b18d66127054efa4dc"
+    },
+    "metadata_url": "https://hub.docker.com/v2/repositories/library/node/tags/24.21.0-bookworm-slim/"
+  },
+  "hosts": [
+    {"version": "1.18.31", "generation": 1, "package": "opencode-ai", "plugin_package": "@opencode-ai/plugin"},
+    {"version": "1.18.35", "generation": 1, "package": "opencode-ai", "plugin_package": "@opencode-ai/plugin"},
+    {"version": "2.0.28", "generation": 2, "package": "@opencode/cli", "plugin_package": "@opencode/plugin"}
+  ],
+  "authoring": {"@opencode/plugin": "2.0.28", "@opencode/client": "2.0.28"},
+  "budgets": {"prepare_seconds": 900, "case_seconds": 180, "host_seconds": 600, "matrix_seconds": 1800, "model_requests_per_host": 8, "drain_seconds": 5},
+  "evidence": ["actual-runtime", "fixture-only", "unavailable"],
+  "host_result_schema": {
+    "type": "object",
+    "required": ["status", "evidence", "version", "generation", "model_requests", "outcomes", "permission_observation", "permission_mechanism", "lifecycle", "native_schema_rejection", "legacy_permission_hook_calls"],
+    "properties": {
+      "status": {"const": "runtime-contracts-passed"},
+      "evidence": {"const": "actual-runtime"},
+      "version": {"enum": ["1.18.31", "1.18.35", "2.0.28"]},
+      "generation": {"enum": [1, 2]},
+      "model_requests": {"type": "integer", "minimum": 1, "maximum": 8},
+      "outcomes": {"type": "array", "minItems": 4, "maxItems": 4},
+      "permission_observation": {"type": "object"},
+      "permission_mechanism": {"enum": ["tool-context.ask", "client.permission.create/correlated-event-wait"]},
+      "lifecycle": {"type": "object"},
+      "native_schema_rejection": {"type": "boolean"},
+      "legacy_permission_hook_calls": {"type": ["integer", "null"], "minimum": 0}
+    }
+  }
+}

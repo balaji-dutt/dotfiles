@@ -102,6 +102,7 @@ assets/git-template-hook-sync.py	script-extension,shebang
 assets/github_pipeline.py	script-extension
 assets/gitlab_pipeline_runtime.py	script-extension,shebang
 assets/guarded-main-sync	executable-mode,shebang
+assets/opencode-plugin-smoke.py	script-extension
 assets/peer-env	executable-mode,shebang
 assets/pipeline_evidence.py	script-extension
 assets/pipeline_guard.py	script-extension
@@ -361,6 +362,11 @@ tests/support/fixtures.py	script-extension
 tests/support/github_fixtures.py	script-extension
 tests/support/node-plugin-fixture.mjs	script-extension
 tests/support/notification_platform.py	script-extension
+tests/support/opencode_plugin_runtime/contracts.mjs	script-extension
+tests/support/opencode_plugin_runtime/contracts.test.mjs	script-extension
+tests/support/opencode_plugin_runtime/driver.mjs	script-extension
+tests/support/opencode_plugin_runtime/plugin.mjs	script-extension
+tests/support/opencode_plugin_runtime/prepare.mjs	script-extension
 tests/support/powershell.py	script-extension
 tests/support/run_agent_attestation_windows.ps1	script-extension
 tests/support/test_agent_attestation.mjs	script-extension
@@ -417,6 +423,7 @@ tests/test_macos_maintenance.py	script-extension
 tests/test_macos_shell_startup_smoke.py	script-extension
 tests/test_managed_ai_adapters.py	script-extension
 tests/test_opencode_notifier_bridge.py	script-extension,shebang
+tests/test_opencode_plugin_runtime.py	script-extension
 tests/test_opencode_profile_refresh.py	script-extension
 tests/test_opencode_project_deps_guard.py	script-extension
 tests/test_opencode_v1.py	script-extension
