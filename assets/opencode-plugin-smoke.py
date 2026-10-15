@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import fnmatch
 import hashlib
 import http.server
 import io
@@ -29,6 +30,8 @@ from pathlib import Path, PurePosixPath
 REPO = Path(__file__).resolve().parents[1]
 MATRIX = REPO / "configs/opencode-plugin-runtime.json"
 FIXTURES = REPO / "tests/support/opencode_plugin_runtime"
+DCP_MATRIX = REPO / "configs/opencode-dcp-runtime.json"
+DCP_FIXTURES = REPO / "tests/support/opencode_dcp_runtime"
 LABEL = "io.dotfiles.opencode-plugin-smoke"
 MAX_DOWNLOAD = 256 * 1024 * 1024
 MAX_EXPANDED = 1024 * 1024 * 1024
@@ -426,11 +429,13 @@ def validate_container(info: dict, network: str, mounts: list[tuple[Path, str, b
         raise Blocked("container inherited an unapproved environment variable")
 
 
-def image_identity(client: DockerClient, matrix: dict, budget: Budget) -> tuple[str, dict]:
+def image_identity(client: DockerClient, matrix: dict, budget: Budget, *, architecture_policy: str | None = None) -> tuple[str, dict]:
     daemon = json.loads(client.call("version", "--format", "{{json .Server}}", timeout=budget.remaining(30)))
     architecture = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64", "amd64": "amd64"}.get(daemon.get("Arch"))
     if daemon.get("Os") != "linux" or not architecture:
         raise Blocked("Docker daemon must support the approved Linux arm64/amd64 platform")
+    if architecture_policy is not None and architecture != architecture_policy:
+        raise Blocked("Docker daemon differs from the approved DCP execution platform")
     image = matrix["image"]
     metadata = json.loads(public_bytes(image["metadata_url"], budget, 4 * 1024 * 1024))
     expected = image["platform_digests"][architecture]
@@ -580,6 +585,346 @@ def validate_host_result(result: dict, host: dict) -> None:
         raise Blocked("host schema or legacy-hook measurements are missing")
 
 
+def load_dcp_matrix() -> dict:
+    profile = json.loads(DCP_MATRIX.read_text(encoding="utf-8"))
+    if profile.get("schema_version") != 1 or profile.get("upstream_base") != "d637981555a18c3992472268a0657a948925d5fa" or profile.get("branch") != "maint/v1-v2-baseline":
+        raise Blocked("DCP base or branch differs from approval")
+    if profile.get("budgets") != {"prepare_seconds": 900, "build_seconds": 900, "case_seconds": 180, "host_seconds": 1200, "matrix_seconds": 3600, "model_requests_per_host": 24, "capability_seconds": 14400, "corrective_reruns": 2}:
+        raise Blocked("DCP budgets differ from approval")
+    if profile.get("dependency_peer_policy") != "legacy-peer-deps":
+        raise Blocked("DCP peer policy differs from the approved amendment")
+    return profile
+
+
+def dcp_git(checkout: Path, *arguments: str) -> str:
+    executable = shutil.which("git")
+    if not executable:
+        raise Blocked("existing Git executable is required")
+    return run_command(
+        [executable, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *arguments],
+        env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0"},
+        cwd=checkout, timeout=30,
+    )
+
+
+def dcp_source(checkout: Path, profile: dict, expected_source: str | None = None, expected_diff: str | None = None) -> dict:
+    if not checkout.is_absolute() or checkout.is_symlink() or checkout.resolve(strict=True) != checkout:
+        raise Blocked("DCP checkout must be an explicit canonical directory")
+    info = checkout.stat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise Blocked("DCP checkout requires current-user ownership and private permissions")
+    if Path(dcp_git(checkout, "rev-parse", "--show-toplevel").strip()) != checkout:
+        raise Blocked("DCP checkout is not its own Git root")
+    if dcp_git(checkout, "rev-parse", "HEAD").strip() != profile["upstream_base"] or dcp_git(checkout, "branch", "--show-current").strip() != profile["branch"]:
+        raise Blocked("DCP checkout base/branch differs from approval")
+    status = dcp_git(checkout, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    for record in status.split("\0"):
+        if not record:
+            continue
+        if len(record) < 4 or record[2] != " " or any(code in record[:2] for code in "RCDU"):
+            raise Blocked("DCP rename, deletion or conflicted source is not approved")
+        relative = record[3:]
+        if not any(fnmatch.fnmatchcase(relative, pattern) for pattern in profile["fork_changes"]):
+            raise Blocked("DCP diff contains a path outside maintenance scope")
+    paths = set(dcp_git(checkout, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0"))
+    paths.update(relative for relative in profile["fork_changes"] if "*" not in relative and (checkout / relative).exists())
+    inventory = {}
+    total = 0
+    for relative in sorted(paths):
+        if not relative:
+            continue
+        name = PurePosixPath(relative)
+        forbidden = {".git", "node_modules", ".opencode", "logs", "credentials", "secrets"}
+        if name.is_absolute() or ".." in name.parts or "\\" in relative or str(name) != relative or any(part in forbidden for part in name.parts):
+            raise Blocked("DCP source path is not approved")
+        if name.name in {"auth.json", "credentials.json", "active.json"} or name.name.startswith(".env") or name.suffix.lower() in {".pem", ".key", ".log"}:
+            raise Blocked("DCP source includes a secret/runtime-state-looking path")
+        file_path = checkout / relative
+        if any(parent.is_symlink() for parent in [file_path, *file_path.parents] if parent != checkout.parent):
+            raise Blocked("DCP source symlinks are not approved")
+        file_info = file_path.lstat()
+        if not stat.S_ISREG(file_info.st_mode) or file_info.st_nlink != 1 or file_info.st_size > 16 * 1024 * 1024:
+            raise Blocked("DCP source type, link count or size is not approved")
+        total += file_info.st_size
+        if total > 128 * 1024 * 1024 or len(inventory) >= 5000:
+            raise Blocked("DCP source inventory exceeds its bounds")
+        inventory[relative] = {"sha256": digest(file_path), "executable": bool(file_info.st_mode & 0o111)}
+    source_sha256 = hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest()
+    diff = dcp_git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD", "--")
+    diff_sha256 = hashlib.sha256((diff + "\0" + source_sha256).encode()).hexdigest()
+    if expected_source is not None and source_sha256 != expected_source or expected_diff is not None and diff_sha256 != expected_diff:
+        raise Blocked("DCP candidate changed; inspect and explicitly select a fresh source snapshot")
+    return {"base": profile["upstream_base"], "source_sha256": source_sha256, "diff_sha256": diff_sha256, "files": inventory}
+
+
+def dependency_only_manifests(checkout: Path, base: str) -> dict:
+    manifest = json.loads((checkout / "package.json").read_text())
+    workspace = json.loads((checkout / "tests/logger/package.json").read_text())
+    working_bytes = (checkout / "package-lock.json").read_bytes()
+    working_lock = json.loads(working_bytes)
+    upstream = {name: dcp_git(checkout, "show", f"{base}:{name}") for name in ("package.json", "package-lock.json", "tests/logger/package.json")}
+    original_manifest = json.loads(upstream["package.json"])
+    original_workspace = json.loads(upstream["tests/logger/package.json"])
+    original_bytes = upstream["package-lock.json"].encode("utf-8")
+    lock = json.loads(original_bytes)
+    blob = dcp_git(checkout, "rev-parse", f"{base}:package-lock.json").strip()
+    if not re.fullmatch("[0-9a-f]{40}", blob) or hashlib.sha1(f"blob {len(original_bytes)}\0".encode() + original_bytes).hexdigest() != blob:
+        raise Blocked("DCP original lock does not match its Git object identity")
+    fields = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "peerDependenciesMeta", "overrides", "workspaces", "engines")
+    for working, original in ((manifest, original_manifest), (workspace, original_workspace)):
+        for name in fields:
+            if (name in working) != (name in original) or working.get(name) != original.get(name):
+                raise Blocked("DCP dependency-bearing manifest differs from the approved upstream base")
+    if manifest.get("private") is not True or manifest.get("workspaces") != ["tests/logger"] or lock.get("lockfileVersion") != 3:
+        raise Blocked("DCP private manifest/workspace/frozen lock is invalid")
+    if working_lock.get("name") != manifest.get("name") or working_lock.get("packages", {}).get("", {}).get("name") != manifest.get("name"):
+        raise Blocked("DCP private lock identity differs from its manifest")
+    working_lock["name"] = lock["name"]
+    working_lock["packages"][""]["name"] = lock["packages"][""]["name"]
+    if working_lock != lock:
+        raise Blocked("DCP frozen lock differs from upstream beyond the two approved identity fields")
+    packages = lock.get("packages")
+    if not isinstance(packages, dict) or "" not in packages or "tests/logger" not in packages:
+        raise Blocked("DCP dependency lock lacks its root or workspace")
+    for name, package in packages.items():
+        if name in {"", "tests/logger"}:
+            continue
+        if package.get("link"):
+            if name != "node_modules/opencode-request-logger" or package.get("resolved") != "tests/logger":
+                raise Blocked("DCP dependency link is outside the reviewed workspace")
+            continue
+        parsed = urllib.parse.urlsplit(package.get("resolved", ""))
+        if parsed.scheme != "https" or parsed.hostname != "registry.npmjs.org" or parsed.port not in {None, 443} or parsed.username or parsed.password or not package.get("integrity", "").startswith("sha512-"):
+            raise Blocked("DCP dependency lock contains an unapproved source")
+    public_manifest = {name: original_manifest[name] for name in ("version", *fields) if name in original_manifest}
+    public_manifest.update({"name": original_manifest["name"], "private": True})
+    public_workspace = {name: original_workspace[name] for name in ("version", *fields) if name in original_workspace}
+    public_workspace.update({"name": original_workspace["name"], "private": True})
+    return {"manifests": {"package.json": public_manifest, "tests/logger/package.json": public_workspace}, "lock_bytes": original_bytes,
+            "identity": {"base": base, "original_git_blob": blob, "original_sha256": hashlib.sha256(original_bytes).hexdigest(), "working_sha256": hashlib.sha256(working_bytes).hexdigest(), "staged_sha256": hashlib.sha256(original_bytes).hexdigest()}}
+
+
+def prepare_dcp(client: DockerClient, root: Path, matrix: dict, profile: dict, budget: Budget, containers: Containers, checkout: Path, expected_source: str, expected_diff: str, evidence: dict | None = None) -> dict:
+    selected = dcp_source(checkout, profile, expected_source, expected_diff)
+    dependencies = dependency_only_manifests(checkout, profile["upstream_base"])
+    if evidence is not None:
+        evidence.update({"candidate": {key: value for key, value in selected.items() if key != "files"}, "dependency_lock": dependencies["identity"], "dependency_peer_policy": profile["dependency_peer_policy"]})
+    source = root / "source"
+    source.mkdir(mode=0o700)
+    for relative in selected["files"]:
+        destination = source / relative
+        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        shutil.copyfile(checkout / relative, destination)
+        destination.chmod(0o700 if selected["files"][relative]["executable"] else 0o600)
+    if file_inventory(source) != selected["files"]:
+        raise Blocked("DCP source changed during enumeration/copy")
+    dcp_source(checkout, profile, expected_source, expected_diff)
+    public = root / "public-dependencies"
+    public.mkdir(mode=0o700)
+    for relative, value in dependencies["manifests"].items():
+        destination = public / relative
+        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write_json(destination, value)
+    (public / "package-lock.json").write_bytes(dependencies["lock_bytes"])
+    (public / "package-lock.json").chmod(0o600)
+    if digest(public / "package-lock.json") != dependencies["identity"]["original_sha256"]:
+        raise Blocked("DCP staged dependency lock differs from the original upstream bytes")
+    staged = root / "public-fixtures"
+    staged.mkdir(mode=0o700)
+    shutil.copy2(DCP_FIXTURES / "prepare.mjs", staged / "prepare.mjs")
+    reference, image = image_identity(client, matrix, budget, architecture_policy="arm64")
+    output = containers.execute(reference, [(staged, "/fixtures", True), (public, "/output", False)], network="bridge", arguments=["/fixtures/prepare.mjs", "--peer-policy", profile["dependency_peer_policy"], "--lock-sha256", dependencies["identity"]["original_sha256"]], timeout=budget.remaining(650))
+    dependency_result = json.loads(output)
+    if dependency_result.get("status") != "dcp-dependencies-prepared" or dependency_result.get("scripts") != "disabled" or dependency_result.get("install") != "npm-ci" or dependency_result.get("pty") != "/usr/bin/script" or dependency_result.get("lock_sha256") != dependencies["identity"]["original_sha256"] or digest(public / "package-lock.json") != dependencies["identity"]["original_sha256"] or dependency_result.get("peer_policy") != profile["dependency_peer_policy"] or not re.fullmatch(r"\d+\.\d+\.\d+", dependency_result.get("npm_version", "")):
+        raise Blocked("DCP frozen dependency/PTY preparation evidence is incomplete")
+    hosts_dir = root / "hosts"
+    hosts_dir.mkdir(mode=0o700)
+    artifacts = []
+    for host in matrix["hosts"]:
+        destination = hosts_dir / host["version"]
+        destination.mkdir(mode=0o700)
+        artifacts.append(acquire_runtime(host, image["architecture"], destination, budget))
+    receipt = {"schema_version": 1, "owner": containers.owner, "profile_sha256": digest(DCP_MATRIX), "foundation_matrix_sha256": digest(MATRIX), "candidate": selected, "dependency_lock": dependencies["identity"], "image": image, "image_reference": reference, "artifacts": artifacts, "dependencies": dependency_result, "inventories": {name: file_inventory(root / name) for name in ("source", "public-dependencies", "hosts")}}
+    budget.remaining()
+    write_json(root / "dcp-prepared.json", receipt)
+    return receipt
+
+
+def load_dcp_prepared(prepared: Path, matrix: dict) -> dict:
+    if not prepared.is_absolute() or prepared.is_symlink() or prepared.resolve(strict=True) != prepared:
+        raise Blocked("DCP prepared storage must be an explicit canonical directory")
+    info = prepared.stat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise Blocked("DCP prepared storage must be private and owned")
+    receipt = json.loads((prepared / "dcp-prepared.json").read_text())
+    if receipt.get("schema_version") != 1 or not re.fullmatch("[a-f0-9]{32}", receipt.get("owner", "")):
+        raise Blocked("DCP preparation ownership/schema is invalid")
+    if receipt.get("profile_sha256") != digest(DCP_MATRIX) or receipt.get("foundation_matrix_sha256") != digest(MATRIX):
+        raise Blocked("DCP preparation profile changed; prepare a new snapshot")
+    image = receipt.get("image", {})
+    expected = matrix["image"]["platform_digests"]["arm64"]
+    if image.get("architecture") != "arm64" or receipt.get("image_reference") != "node@" + expected or image.get("digest") != expected or not isinstance(image.get("image_id"), str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", image["image_id"]):
+        raise Blocked("DCP preparation image differs from the approved digest")
+    candidate = receipt.get("candidate", {})
+    if not isinstance(candidate, dict) or candidate.get("base") != load_dcp_matrix()["upstream_base"] or any(not isinstance(candidate.get(key), str) or not re.fullmatch(r"[a-f0-9]{64}", candidate[key]) for key in ("source_sha256", "diff_sha256")):
+        raise Blocked("DCP preparation requires complete source and diff identity")
+    for name in ("source", "public-dependencies", "hosts"):
+        if file_inventory(prepared / name) != receipt.get("inventories", {}).get(name):
+            raise Blocked("DCP preparation inventory changed; prepare a new snapshot")
+    if receipt.get("candidate", {}).get("files") != receipt["inventories"]["source"] or receipt["candidate"].get("base") != load_dcp_matrix()["upstream_base"]:
+        raise Blocked("DCP prepared source identity is inconsistent")
+    if receipt["candidate"].get("source_sha256") != hashlib.sha256(json.dumps(receipt["inventories"]["source"], sort_keys=True).encode()).hexdigest():
+        raise Blocked("DCP prepared source digest is inconsistent")
+    lock_bytes = (prepared / "public-dependencies/package-lock.json").read_bytes()
+    lock_hash = hashlib.sha256(lock_bytes).hexdigest()
+    identity = receipt.get("dependency_lock", {})
+    if identity.get("base") != candidate["base"] or identity.get("original_git_blob") != hashlib.sha1(f"blob {len(lock_bytes)}\0".encode() + lock_bytes).hexdigest() or identity.get("staged_sha256") != lock_hash or identity.get("working_sha256") != digest(prepared / "source/package-lock.json"):
+        raise Blocked("DCP prepared original/working lock provenance differs")
+    if lock_hash != identity.get("original_sha256"):
+        raise Blocked("DCP original dependency lock identity changed")
+    if receipt.get("dependencies", {}).get("peer_policy") != "legacy-peer-deps" or receipt["dependencies"].get("lock_sha256") != receipt["dependency_lock"]["original_sha256"] or receipt["dependencies"].get("scripts") != "disabled":
+        raise Blocked("DCP dependency preparation policy evidence is incomplete")
+    dependencies = receipt["dependencies"]
+    if dependencies.get("status") != "dcp-dependencies-prepared" or dependencies.get("install") != "npm-ci" or dependencies.get("pty") != "/usr/bin/script" or not isinstance(dependencies.get("npm_version"), str) or not re.fullmatch(r"\d+\.\d+\.\d+", dependencies["npm_version"]):
+        raise Blocked("DCP dependency install/PTY evidence is incomplete")
+    return receipt
+
+
+def build_dcp(client: DockerClient, prepared: Path, root: Path, matrix: dict, budget: Budget, containers: Containers, evidence: dict) -> dict:
+    receipt = load_dcp_prepared(prepared, matrix)
+    actual_image = json.loads(client.call("image", "inspect", receipt["image_reference"], "--format", "{{json .}}", timeout=budget.remaining(30)))
+    if actual_image.get("Id") != receipt["image"]["image_id"] or actual_image.get("Architecture") != "arm64" or actual_image.get("Os") != "linux" or not any(item.endswith("@" + receipt["image"]["digest"]) for item in actual_image.get("RepoDigests", [])):
+        raise Blocked("local DCP image configuration or manifest identity changed")
+    evidence.update({"candidate": {key: value for key, value in receipt["candidate"].items() if key != "files"}, "image": receipt["image"], "dependency_lock": receipt["dependency_lock"]})
+    staged = root / "build-input"
+    staged.mkdir(mode=0o700)
+    shutil.copytree(prepared / "source", staged / "source", symlinks=True)
+    shutil.copytree(prepared / "public-dependencies", staged / "dependencies", symlinks=True)
+    for filename in ("build.mjs",):
+        shutil.copyfile(DCP_FIXTURES / filename, staged / filename)
+    for name, source in (("source", "source"), ("dependencies", "public-dependencies")):
+        if file_inventory(staged / name) != receipt["inventories"][source]:
+            raise Blocked("DCP build staging differs from its immutable preparation")
+    output_dir = root / "build-output"
+    output_dir.mkdir(mode=0o700)
+    output = containers.execute(receipt["image_reference"], [(staged, "/fixtures", True), (output_dir, "/output", False)],
+                                network="none", arguments=["/fixtures/build.mjs"], timeout=budget.remaining(900))
+    result = json.loads(output)
+    if result.get("status") != "dcp-build-passed" or result.get("scripts") != "disabled" or result.get("network") != "none" or [gate.get("name") for gate in result.get("gates", [])] != ["test", "typecheck", "check:package", "format:check"] or any(gate.get("code") != 0 for gate in result["gates"]):
+        raise Blocked("DCP upstream build gate evidence is incomplete")
+    artifact = file_inventory(output_dir / "package")
+    if not all(name in artifact for name in ("dist/index.js", "dist/index.d.ts", "dist/tui.d.ts", "server.js", "tui.tsx", "LICENSE", "package.json", "package-lock.json")):
+        raise Blocked("DCP server/TUI package artifact is incomplete")
+    result.update({"candidate": evidence["candidate"], "artifact_sha256": hashlib.sha256(json.dumps(artifact, sort_keys=True).encode()).hexdigest(),
+                   "implementation_sha256": {"orchestrator": digest(Path(__file__)), "build.mjs": digest(DCP_FIXTURES / "build.mjs")}})
+    write_json(root / "dcp-built.json", {"schema_version": 1, "owner": containers.owner, "profile_sha256": digest(DCP_MATRIX), "prepared": str(prepared), "result": result, "artifact": artifact})
+    evidence["build"] = result
+    return result
+
+
+def load_dcp_built(built: Path, matrix: dict) -> tuple[dict, dict]:
+    if not built.is_absolute() or built.is_symlink() or built.resolve(strict=True) != built:
+        raise Blocked("DCP build storage must be an explicit canonical directory")
+    info = built.stat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise Blocked("DCP build storage must be private and owned")
+    receipt = json.loads((built / "dcp-built.json").read_text())
+    if receipt.get("schema_version") != 1 or not re.fullmatch("[a-f0-9]{32}", receipt.get("owner", "")) or receipt.get("profile_sha256") != digest(DCP_MATRIX):
+        raise Blocked("DCP build ownership/profile is invalid")
+    preparation = load_dcp_prepared(Path(receipt["prepared"]), matrix)
+    artifact = file_inventory(built / "build-output/package")
+    result = receipt.get("result", {})
+    candidate = {key: value for key, value in preparation["candidate"].items() if key != "files"}
+    if result.get("candidate") != candidate or result.get("status") != "dcp-build-passed" or result.get("scripts") != "disabled" or result.get("network") != "none":
+        raise Blocked("DCP build candidate/gate evidence differs")
+    if [gate.get("name") for gate in result.get("gates", [])] != ["test", "typecheck", "check:package", "format:check"] or any(gate.get("code") != 0 for gate in result["gates"]):
+        raise Blocked("DCP build requires every upstream gate")
+    if artifact != receipt.get("artifact") or hashlib.sha256(json.dumps(artifact, sort_keys=True).encode()).hexdigest() != result.get("artifact_sha256"):
+        raise Blocked("DCP built artifact inventory changed")
+    if any(artifact.get(name) != entry for name, entry in preparation["inventories"]["source"].items()):
+        raise Blocked("DCP built source differs from the selected candidate")
+    return receipt, preparation
+
+
+DCP_MISSING_CASES = (
+    "compression_context_effects", "negative_compression_state_integrity", "global_agent_permission_matrix",
+    "protected_content", "cancellation_timeout", "session_isolation", "lifecycle_registration_cardinality",
+    "compressed_session_restore", "manual_server_restore_after_reload", "marker_policy_examples",
+)
+
+
+def validate_dcp_result(result: dict, host: dict) -> None:
+    if not isinstance(result, dict) or result.get("status") != "dcp-smoke-observed" or result.get("evidence") != "actual-runtime" or result.get("version") != host["version"] or result.get("generation") != host["generation"]:
+        raise Blocked("DCP runtime identity/evidence is incomplete")
+    if type(result.get("model_requests")) is not int or not 1 <= result["model_requests"] <= 24:
+        raise Blocked("DCP model request evidence exceeds its bound")
+    checks = result.get("checks", {})
+    if not isinstance(checks, dict):
+        raise Blocked("DCP smoke checks must be an object")
+    qualification = result.get("qualification", {})
+    if not isinstance(qualification, dict) or qualification.get("status") != "blocked" or qualification.get("required_cases") != dict.fromkeys(DCP_MISSING_CASES, "unavailable"):
+        raise Blocked("DCP missing acceptance cases must remain explicitly blocked")
+    tui = checks.get("tui", {})
+    if not isinstance(tui, dict) or any(tui.get(name) is not True for name in ("panel", "context", "stats", "manual_server_consumed_before_reload", "manual_file_retained_after_reload")) or checks.get("blocked_panel") is not True or checks.get("marker_transcript_retained_after_restart") is not True:
+        raise Blocked("DCP actual TUI/server correlation or restart evidence is incomplete")
+    for name in ("allow", "ask", "deny", "invalid"):
+        case = checks.get(name, {})
+        expected = name == "allow" or name == "ask" and host["generation"] == 1
+        if not isinstance(case, dict) or case.get("block_count_increased") is not expected or type(case.get("active_blocks")) is not int or case["active_blocks"] < 0 or expected and case.get("frozen_input") is not True:
+            raise Blocked("DCP compression/permission evidence is incomplete")
+    if checks.get("issue642", {}).get("status") != "unresolved" or host["generation"] == 2 and checks.get("issue655") != "known-blocker-fail-closed":
+        raise Blocked("DCP known blockers must remain explicit")
+
+
+def execute_dcp_matrix(client: DockerClient, built: Path, foundation: Path, root: Path, matrix: dict, budget: Budget, containers: Containers, evidence: dict) -> dict:
+    build, preparation = load_dcp_built(built, matrix)
+    foundation_receipt = load_prepared(foundation)
+    image = preparation["image"]
+    if foundation_receipt["image_reference"] != preparation["image_reference"] or foundation_receipt["image"]["architecture"] != "arm64":
+        raise Blocked("DCP host configuration preparation uses a different platform/image")
+    actual = json.loads(client.call("image", "inspect", preparation["image_reference"], "--format", "{{json .}}", timeout=budget.remaining(30)))
+    if actual.get("Id") != image["image_id"] or actual.get("Architecture") != "arm64" or actual.get("Os") != "linux" or not any(item.endswith("@" + image["digest"]) for item in actual.get("RepoDigests", [])):
+        raise Blocked("local DCP runtime image identity changed")
+    staged = root / "runtime-input"
+    staged.mkdir(mode=0o700)
+    shutil.copytree(built / "build-output/package", staged / "dcp", symlinks=True)
+    shutil.copytree(foundation / "hosts", staged / "hosts", symlinks=True)
+    runtime_helpers = ("driver.mjs", "terminal.mjs", "observer.mjs", "requests.mjs", "measurements.mjs")
+    for filename in runtime_helpers:
+        shutil.copyfile(DCP_FIXTURES / filename, staged / filename)
+    if file_inventory(staged / "dcp") != build["artifact"] or file_inventory(staged / "hosts") != foundation_receipt["files"]:
+        raise Blocked("DCP runtime staging differs from verified inputs")
+    hosts = []
+    evidence.update({"candidate": build["result"]["candidate"], "artifact_sha256": build["result"]["artifact_sha256"], "image": image,
+                     "hosts": hosts, "implementation_sha256": {"orchestrator": digest(Path(__file__)), **{name: digest(DCP_FIXTURES / name) for name in runtime_helpers}}})
+    failures = []
+    for host in matrix["hosts"]:
+        try:
+            output = containers.execute(preparation["image_reference"], [(staged, "/fixtures", True)], network="none",
+                                        arguments=["/fixtures/driver.mjs", host["version"], str(host["generation"])], timeout=budget.remaining(1200))
+            result = json.loads(output)
+            validate_dcp_result(result, host)
+            hosts.append(result)
+            failures.append(host["version"])
+        except Exception as error:
+            result = {"status": "blocked", **host, "reason": str(error)}
+            if isinstance(error, ChildFailed):
+                try:
+                    child = json.loads(error.output)
+                    if isinstance(child, dict):
+                        result["child_evidence"] = child
+                except ValueError:
+                    pass
+            hosts.append(result)
+            failures.append(host["version"])
+        containers.cleanup()
+        if containers.cleanup_errors:
+            raise Blocked("DCP host cleanup is unverified; remaining hosts were not started")
+    if failures:
+        raise Blocked("DCP baseline qualification incomplete on: " + ", ".join(failures))
+    return evidence
+
+
 def execute_matrix(client: DockerClient, prepared: Path, root: Path, matrix: dict, budget: Budget, containers: Containers, evidence: dict) -> dict:
     receipt = load_prepared(prepared)
     if receipt["image_reference"] != "node@" + matrix["image"]["platform_digests"][receipt["image"]["architecture"]]:
@@ -607,21 +952,43 @@ def execute_matrix(client: DockerClient, prepared: Path, root: Path, matrix: dic
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Opt-in isolated OpenCode plugin runtime smoke")
-    parser.add_argument("mode", choices=("client-check", "prepare", "run"))
+    parser.add_argument("mode", choices=("client-check", "prepare", "run", "dcp-source", "dcp-prepare", "dcp-build", "dcp-run"))
     parser.add_argument("--docker", type=Path)
     parser.add_argument("--socket", type=Path, default=Path("/var/run/docker.sock"))
     parser.add_argument("--storage-parent", type=Path, default=Path(tempfile.gettempdir()))
     parser.add_argument("--prepared", type=Path)
+    parser.add_argument("--foundation-prepared", type=Path)
     parser.add_argument("--export-locks", action="store_true", help="Write generated public dependency locks to the owned fixture source paths")
+    parser.add_argument("--checkout", type=Path)
+    parser.add_argument("--expect-source-sha256")
+    parser.add_argument("--expect-diff-sha256")
     args = parser.parse_args(argv)
     if os.name != "posix" or not hasattr(socket, "AF_UNIX"):
         parser.error("actual runtime execution requires macOS/Linux/WSL with a local Unix Docker socket")
+    if args.mode.startswith("dcp-") and args.export_locks:
+        parser.error("DCP modes do not export private locks")
+    if args.mode in {"dcp-source", "dcp-prepare"} and not args.checkout:
+        parser.error("DCP source selection requires an explicit private checkout")
+    if args.mode == "dcp-build" and not args.prepared:
+        parser.error("DCP build requires an explicit immutable preparation")
+    if args.mode == "dcp-run" and (not args.prepared or not args.foundation_prepared):
+        parser.error("DCP runtime requires explicit immutable DCP build and foundation preparation")
+    if args.mode == "dcp-prepare" and (not args.expect_source_sha256 or not args.expect_diff_sha256):
+        parser.error("DCP preparation requires explicitly selected source and diff digests")
+    if args.mode == "dcp-source":
+        try:
+            selected = dcp_source(args.checkout, load_dcp_matrix())
+            print(json.dumps({"status": "dcp-source-verified", **{key: value for key, value in selected.items() if key != "files"}, "file_count": len(selected["files"])}))
+            return 0
+        except Exception as error:
+            print(json.dumps({"status": "blocked", "reason": str(error)}))
+            return 1
     executable = args.docker or Path(shutil.which("docker") or "/missing-docker")
-    report = {"schema_version": 1, "status": "blocked", "stage": 1}
+    report = {"schema_version": 1, "status": "blocked", "stage": "2A.1" if args.mode.startswith("dcp-") else 1}
     root = None
     containers = None
     keep_storage = False
-    budget = Budget(900 if args.mode != "run" else 1800)
+    budget = Budget(3600 if args.mode == "dcp-run" else 1800 if args.mode == "run" else 900)
     try:
         executable = validate_docker(executable)
         if not args.storage_parent.is_dir():
@@ -630,6 +997,15 @@ def main(argv: list[str] | None = None) -> int:
         report["client"] = docker_client_probe(executable, root / "probe", budget)
         if args.mode == "client-check":
             report["status"] = "client-preflight-passed"
+        elif args.mode == "dcp-prepare":
+            client = DockerClient(executable, validate_socket(args.socket), root / "daemon-client")
+            containers = Containers(client, uuid.uuid4().hex)
+            receipt = prepare_dcp(client, root, load_matrix(), load_dcp_matrix(), budget, containers, args.checkout, args.expect_source_sha256, args.expect_diff_sha256, report)
+            report["prepared"] = {key: value for key, value in receipt.items() if key not in {"inventories", "candidate"}}
+            report["candidate"] = {key: value for key, value in receipt["candidate"].items() if key != "files"}
+            report["storage"] = str(root)
+            report["status"] = "dcp-prepared"
+            keep_storage = True
         elif args.mode == "prepare":
             client = DockerClient(executable, validate_socket(args.socket), root / "daemon-client")
             containers = Containers(client, uuid.uuid4().hex)
@@ -645,6 +1021,18 @@ def main(argv: list[str] | None = None) -> int:
             report["storage"] = str(root)
             report["status"] = "prepared"
             keep_storage = True
+        elif args.mode == "dcp-build":
+            client = DockerClient(executable, validate_socket(args.socket), root / "daemon-client")
+            containers = Containers(client, uuid.uuid4().hex)
+            build_dcp(client, args.prepared, root, load_matrix(), budget, containers, report)
+            report["status"] = "dcp-build-passed"
+            report["storage"] = str(root)
+            keep_storage = True
+        elif args.mode == "dcp-run":
+            client = DockerClient(executable, validate_socket(args.socket), root / "daemon-client")
+            containers = Containers(client, uuid.uuid4().hex)
+            report["dcp_runtime"] = {}
+            execute_dcp_matrix(client, args.prepared, args.foundation_prepared, root, load_matrix(), budget, containers, report["dcp_runtime"])
         else:
             if not args.prepared:
                 raise Blocked("run requires an explicitly prepared snapshot")
@@ -677,7 +1065,7 @@ def main(argv: list[str] | None = None) -> int:
                 report["storage"] = str(root)
                 keep_storage = True
         report["cleanup"] = "owned-storage-retained" if keep_storage else "owned-storage-removed" if root else "nothing-created"
-    if args.mode == "run" and root:
+    if args.mode in {"run", "dcp-prepare", "dcp-build", "dcp-run"} and root:
         diagnostics = Path(tempfile.mkdtemp(prefix="oc-report-", dir=args.storage_parent))
         report["report_file"] = str(diagnostics / "report.json")
         write_json(diagnostics / "report.json", report)
@@ -688,9 +1076,20 @@ def main(argv: list[str] | None = None) -> int:
         for outcome in host.get("outcomes", []):
             outcome["observed"] = [item["kind"] for item in outcome.pop("records", [])]
     if "child_evidence" in presentation and isinstance(presentation["child_evidence"], dict):
-        presentation["child_evidence"] = {key: value for key, value in presentation["child_evidence"].items() if key not in {"events", "trace", "inventory", "providerCalls"}}
+        presentation["child_evidence"] = {key: value for key, value in presentation["child_evidence"].items() if key not in {"events", "trace", "inventory", "providerCalls", "calls", "screens", "observer", "diagnostic"}}
+    for build in (presentation.get("build", {}), presentation.get("child_evidence", {})):
+        if isinstance(build, dict):
+            for gate in build.get("gates", []):
+                if isinstance(gate, dict):
+                    gate.pop("stdout", None)
+                    gate.pop("stderr", None)
+    for host in presentation.get("dcp_runtime", {}).get("hosts", []):
+        for name in ("events", "calls", "screens", "observer"):
+            host[name + "_count"] = len(host.pop(name, []))
+        if isinstance(host.get("child_evidence"), dict):
+            host["child_evidence"] = {key: value for key, value in host["child_evidence"].items() if key not in {"events", "calls", "screens", "observer", "diagnostic"}}
     print(json.dumps(presentation, indent=2))
-    return 0 if report["status"] in {"client-preflight-passed", "prepared", "runtime-contracts-passed"} else 1
+    return 0 if report["status"] in {"client-preflight-passed", "prepared", "runtime-contracts-passed", "dcp-prepared", "dcp-build-passed"} else 1
 
 
 if __name__ == "__main__":

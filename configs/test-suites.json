@@ -441,8 +441,8 @@
     {
       "id": "opencode-plugin-runtime",
       "suites": ["fast", "integration"],
-      "argv": ["{python}", "-m", "unittest", "tests.test_opencode_plugin_runtime"],
-      "covers": ["tests/test_opencode_plugin_runtime.py"],
+      "argv": ["{python}", "-m", "unittest", "tests.test_opencode_plugin_runtime", "tests.test_opencode_dcp_runtime"],
+      "covers": ["tests/test_opencode_dcp_runtime.py", "tests/test_opencode_plugin_runtime.py"],
       "requires": ["node"]
     },
     {

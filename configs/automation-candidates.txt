@@ -362,6 +362,17 @@ tests/support/fixtures.py	script-extension
 tests/support/github_fixtures.py	script-extension
 tests/support/node-plugin-fixture.mjs	script-extension
 tests/support/notification_platform.py	script-extension
+tests/support/opencode_dcp_runtime/build.mjs	script-extension
+tests/support/opencode_dcp_runtime/driver.mjs	script-extension
+tests/support/opencode_dcp_runtime/measurements.mjs	script-extension
+tests/support/opencode_dcp_runtime/measurements.test.mjs	script-extension
+tests/support/opencode_dcp_runtime/observer.mjs	script-extension
+tests/support/opencode_dcp_runtime/prepare.mjs	script-extension
+tests/support/opencode_dcp_runtime/prepare.test.mjs	script-extension
+tests/support/opencode_dcp_runtime/requests.mjs	script-extension
+tests/support/opencode_dcp_runtime/requests.test.mjs	script-extension
+tests/support/opencode_dcp_runtime/terminal.mjs	script-extension
+tests/support/opencode_dcp_runtime/terminal.test.mjs	script-extension
 tests/support/opencode_plugin_runtime/contracts.mjs	script-extension
 tests/support/opencode_plugin_runtime/contracts.test.mjs	script-extension
 tests/support/opencode_plugin_runtime/driver.mjs	script-extension
@@ -422,6 +433,7 @@ tests/test_macos_lifecycle_boundaries.py	script-extension
 tests/test_macos_maintenance.py	script-extension
 tests/test_macos_shell_startup_smoke.py	script-extension
 tests/test_managed_ai_adapters.py	script-extension
+tests/test_opencode_dcp_runtime.py	script-extension
 tests/test_opencode_notifier_bridge.py	script-extension,shebang
 tests/test_opencode_plugin_runtime.py	script-extension
 tests/test_opencode_profile_refresh.py	script-extension

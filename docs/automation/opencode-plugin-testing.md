@@ -177,15 +177,103 @@ Required repository verification still includes changed-path `cz-audit`,
 testing runs the registered offline contracts, not runtime downloads or native
 qualification. A skipped or unavailable environment is reported as unverified.
 
+## DCP maintenance preparation
+
+The opt-in DCP maintenance profile is separate from the foundation fixture.
+Its implementation and qualification are in progress; preparation is not a
+server/TUI compatibility result or production approval.
+
+DCP's selected public upstream development workflow uses
+`npm --ignore-scripts ci --legacy-peer-deps --no-audit --no-fund`, with inherited
+`npm_config_ignore_scripts=true`. This explicit DCP-only exception disables npm
+peer enforcement; it does not establish that OpenTUI, SDK or TypeScript peer
+combinations work. Foundation installation keeps its existing policy.
+
+Before acquisition, DCP preparation binds dependency-bearing manifest fields and
+the complete lock to the selected upstream Git commit. Only two private package
+identity name substitutions are permitted in the working lock. Networked
+preparation receives exact original public lock bytes and stripped public
+manifest fixtures, never private implementation or repository metadata. Original,
+working and staged lock identities, npm version and peer policy are recorded in
+private evidence. A failed install or changed lock blocks preparation without
+regeneration, force, script enablement or automatic fallback.
+
+Full maintenance qualification still requires upstream gates and actual DCP-loaded
+server and PTY TUI checks on all three exact hosts. Output cleanup #642 remains
+unresolved and interactive v2 compression approval #655 remains fail-closed;
+neither is resolved by a dependency-policy exception.
+
+### Explicit DCP inputs and execution
+
+Use `dcp-source --checkout "$DCP_CHECKOUT"` to select a canonical, private-owned
+checkout at the approved base and branch. Review its source and combined diff
+digests before passing both explicitly to preparation:
+
+```sh
+python3 assets/opencode-plugin-smoke.py dcp-prepare \
+  --checkout "$DCP_CHECKOUT" \
+  --expect-source-sha256 "$DCP_SOURCE_SHA256" \
+  --expect-diff-sha256 "$DCP_DIFF_SHA256" \
+  --docker "$DOCKER_BINARY" --storage-parent "$PRIVATE_STORAGE"
+python3 assets/opencode-plugin-smoke.py dcp-build \
+  --prepared "$DCP_PREPARED" \
+  --docker "$DOCKER_BINARY" --storage-parent "$PRIVATE_STORAGE"
+python3 assets/opencode-plugin-smoke.py dcp-run \
+  --prepared "$DCP_BUILT" --foundation-prepared "$FOUNDATION_PREPARED" \
+  --docker "$DOCKER_BINARY" --storage-parent "$PRIVATE_STORAGE"
+```
+
+Each input is explicit; there is no newest-snapshot discovery. Preparation and
+build receipts bind the selected source, original lock, image and artifact
+inventories. A changed source, lock or artifact requires a fresh approved
+snapshot. For `dcp-build`, `--prepared` selects a dependency preparation; for
+`dcp-run`, the same flag selects a completed build directory. Every npm invocation
+uses explicit and inherited script suppression; build/test/package gates execute
+offline. Private source, patches and full reports remain outside public Git and
+peer snapshots. Console summaries omit private build-gate stdout and stderr;
+that output is retained only in the private report.
+
+### Qualification state
+
+**The DCP maintenance baseline is BLOCKED.** The current driver implements a
+scoped smoke, not the entire approved acceptance matrix. Its successful subset
+uses `dcp-smoke-observed`, with a machine-readable `qualification.status` of
+`blocked` and an explicit unavailable-case ledger. The command remains nonzero
+while mandatory acceptance evidence is unavailable.
+
+Active-block counts do not prove model-context replacement or full absence of
+compression effects. The report therefore names them as block-count
+observations. Likewise, manual-file retention after reload and retention of an
+uncompressed marker transcript after restart are not proof of restored DCP
+compression behavior. Missing context-effect, negative-state-integrity,
+global/agent permission, protected-content, cancellation/timeout, session-isolation,
+registration-cardinality, compressed-session restoration and marker-policy cases
+remain explicit blockers. Terminal emulation covers a constrained control subset;
+it is not native-terminal or arbitrary-protocol qualification.
+
+Observed Linux-arm64 evidence includes passing upstream test/type/build/package
+and format gates, both v1 hosts reaching actual panel/context/stats/manual-mode
+smoke observations, and v2 allowing compression then refusing `ask`. V2 TUI
+qualification is unavailable. The last runtime attempt stopped at an incorrect
+error-wording assertion. Correlated tool-error extraction and the conservative
+qualification ledger have offline coverage but have not been runtime-qualified.
+Earlier reports retain their original field names; they are not baseline passes.
+
+Runtime retry budgets are approval boundaries, not automatic retry settings.
+After the approved initial run, two corrective runs and one explicitly approved
+additional attempt, further actual DCP runs are paused pending a new decision.
+Do not rerun merely to obtain a green result. Preserve partial reports and
+remove only proven-owned quiescent containers; uncertain cleanup stays blocked.
+
 ## Next-stage handoff
 
 The migration inventory keeps DCP/private provisioning, auth wire comparison,
 identity/attestation, capture repair, repo-specific review-loop adapters and
 upstream package qualification as separate workstreams. Private SSH clone
 ordering, native Windows v2 provisioning, DCP output/permission APIs and the
-exact OpenUsage v2 issue link remain unresolved. Existing Beads `dots-4qc`,
-`dots-lsx` and `dots-qizw` are not repurposed by this foundation.
+exact OpenUsage v2 issue link remain unresolved. DCP maintenance attaches to the
+existing `dots-4qc`; `dots-lsx` and `dots-qizw` remain separate research work.
 
-No runtime pass authorizes a production switch, account login, private repo
-creation, plugin retirement or implementation of Stage 2. Submit the next
-specific stage plan for approval first.
+No runtime pass itself authorizes a production switch, account login, private
+repo creation, plugin retirement or stage advancement. Those effects require
+their own specific approval.

@@ -792,15 +792,18 @@
         "suite_id": "opencode-plugin-runtime",
         "status": "covered",
         "work_item": "dots-2urg",
-        "test_paths": ["tests/test_opencode_plugin_runtime.py"],
+        "test_paths": ["tests/test_opencode_dcp_runtime.py", "tests/test_opencode_plugin_runtime.py"],
         "behavior_requirements": [
+          {"id": "failure-dcp-evidence-and-preparation-refusal", "kind": "failure", "description": "Refuse changed source, image, lock or build evidence before runtime execution, verify preparation npm script suppression, and preserve scoped host records with nonzero blocked status when mandatory acceptance cases are missing.", "status": "covered", "test_paths": ["tests/test_opencode_dcp_runtime.py"]},
           {"id": "failure-refuse-untrusted-artifacts", "kind": "failure", "description": "Refuse non-public acquisition origins, mismatched integrity, unsafe archives and changed prepared files without execution.", "status": "covered", "test_paths": ["tests/test_opencode_plugin_runtime.py"]},
           {"id": "safety-client-and-container-isolation", "kind": "safety", "description": "Scrub child environments, require explicit local Unix endpoints and helper-free Docker configuration, and refuse unsafe mounts or host privileges before startup.", "status": "covered", "test_paths": ["tests/test_opencode_plugin_runtime.py"]},
+          {"id": "safety-dcp-private-source-and-lock-boundary", "kind": "safety", "description": "Bind private source and diff identities, refuse unsafe source paths and dependency graph changes, and stage exact original public lock bytes without private source in networked preparation.", "status": "covered", "test_paths": ["tests/test_opencode_dcp_runtime.py"]},
           {"id": "safety-owned-cleanup-and-bounds", "kind": "safety", "description": "Bound child output and deadlines, stop only owned quiescent containers, and retain evidence when ownership or shutdown is unknown.", "status": "covered", "test_paths": ["tests/test_opencode_plugin_runtime.py"]},
+          {"id": "success-dcp-offline-preparation-and-observation-contracts", "kind": "success", "description": "Exercise mocked script-disabled peer-policy preparation, original lock provenance, terminal screen parsing and correlated tool-error observation without private checkout, Docker or network access.", "status": "covered", "test_paths": ["tests/test_opencode_dcp_runtime.py"]},
           {"id": "success-offline-contracts-and-frozen-locks", "kind": "success", "description": "Verify frozen public dependency locks and fixture-only replay, cancellation, disposal and permission observation contracts without Docker or network access.", "status": "covered", "test_paths": ["tests/test_opencode_plugin_runtime.py"]}
         ]
       },
-      "rationale": "The registered suite is offline. Real Docker helper discovery and exact OpenCode loader, tool, permission and reload evidence require the separate opt-in smoke; those results do not qualify personal plugins or native fleet platforms."
+      "rationale": "The registered suite is offline. Real Docker helper discovery and exact OpenCode evidence require opt-in execution. DCP maintenance work is tracked by dots-4qc; its mandatory missing runtime acceptance ledger remains blocked despite scoped smoke observations. Offline coverage is not DCP, personal-plugin or native-platform qualification."
     },
     {
       "id": "peer-env",

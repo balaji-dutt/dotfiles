@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "profile": "dcp-maintenance-baseline",
+  "upstream_base": "d637981555a18c3992472268a0657a948925d5fa",
+  "branch": "maint/v1-v2-baseline",
+  "plugin_id": "opencode-dcp",
+  "dependency_peer_policy": "legacy-peer-deps",
+  "budgets": {
+    "prepare_seconds": 900,
+    "build_seconds": 900,
+    "case_seconds": 180,
+    "host_seconds": 1200,
+    "matrix_seconds": 3600,
+    "model_requests_per_host": 24,
+    "capability_seconds": 14400,
+    "corrective_reruns": 2
+  },
+  "evidence": ["actual-runtime", "fixture-only", "known-blocker", "unavailable"],
+  "blockers": {"642": "unresolved", "655": "blocked/fail-closed"},
+  "fork_changes": [
+    "AGENTS.md", "package.json", "package-lock.json", "index.ts", "lib/config.ts", "lib/update.ts",
+    "lib/v2/**", "tests/**", "scripts/**", "docs/maintenance.md", "docs/compatibility-matrix.md", "README.md"
+  ],
+  "required_pty": "/usr/bin/script"
+}
