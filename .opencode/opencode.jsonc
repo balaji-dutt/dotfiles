@@ -437,6 +437,7 @@
         },
         "task": {
           "*": "deny",
+          "general": "allow",
           "plan-reviewer": "allow",
           "dotfiles-reviewer": "allow",
           "beads-issue-author": "allow",
