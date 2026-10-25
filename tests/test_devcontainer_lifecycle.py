@@ -139,7 +139,7 @@ set -e
             "if args[0] == '--list-extensions':\n"
             "    if os.environ.get('BBK_FAIL_LIST') == '1': raise SystemExit(2)\n"
             "    if os.environ.get('BBK_FAIL_LIST_AFTER_INSTALL') == '1' and "
-            "'balaji-dutt.better-beads-kanban@2.2.2' in installed: raise SystemExit(2)\n"
+            "'balaji-dutt.better-beads-kanban@2.2.3' in installed: raise SystemExit(2)\n"
             "    print('\\n'.join(installed))\n"
             "elif args[0] == '--uninstall-extension':\n"
             "    state.write_text('\\n'.join(line for line in installed "
@@ -147,7 +147,7 @@ set -e
             "elif args[0] == '--install-extension':\n"
             "    if os.environ.get('BBK_FAIL_INSTALL') == '1': raise SystemExit(2)\n"
             "    state.write_text('\\n'.join(installed + "
-            "['balaji-dutt.better-beads-kanban@2.2.2']) + '\\n')\n"
+            "['balaji-dutt.better-beads-kanban@2.2.3']) + '\\n')\n"
             "else: raise SystemExit(3)\n",
         )
 
@@ -175,7 +175,7 @@ set -e
             "#!/usr/bin/env python3\n"
             "import pathlib, sys\n"
             "value = pathlib.Path(sys.argv[1]).read_text()\n"
-            "digest = '7bf8f1073d527424bcfc46dde132a79b35f013d28209f21a0efa67169d8afcfa' "
+            "digest = 'a26fde048fa4b637e9759ce7f1a2eb6caa3ca79e324aa56e86068586199efc4d' "
             "if value == 'good' else '0' * 64\n"
             "print(digest, sys.argv[1])\n",
         )
@@ -219,7 +219,7 @@ set -e
         self.assert_success(second)
         self.assertIn("Installed Better Beads Kanban VSIX", first.stdout)
         self.assertIn("already installed", second.stdout)
-        self.assertEqual(state.read_text().strip(), "balaji-dutt.better-beads-kanban@2.2.2")
+        self.assertEqual(state.read_text().strip(), "balaji-dutt.better-beads-kanban@2.2.3")
         self.assertEqual((self.fixture.root / "curl.log").read_text().splitlines(), ["called"])
         calls = (self.fixture.root / "cli.log").read_text().splitlines()
         self.assertEqual(sum("--install-extension" in call for call in calls), 1)
@@ -235,7 +235,7 @@ set -e
         self.assertIn("checksum mismatch", result.stdout)
         self.assertIn("continuing attachment", result.stdout)
         self.assertFalse((self.fixture.root / "extensions.txt").exists())
-        self.assertFalse((self.fixture.home / ".cache/dotfiles/better-beads-kanban-vsix/v2.2.2.installed").exists())
+        self.assertFalse((self.fixture.home / ".cache/dotfiles/better-beads-kanban-vsix/v2.2.3.installed").exists())
 
     def test_bbk_failed_install_does_not_write_marker(self) -> None:
         self.make_bbk_cli()
@@ -245,7 +245,7 @@ set -e
         result = self.run_bash('bash "$1"', str(POST_ATTACH), env=env)
         self.assert_success(result)
         self.assertIn("continuing attachment", result.stdout)
-        self.assertFalse((self.fixture.home / ".cache/dotfiles/better-beads-kanban-vsix/v2.2.2.installed").exists())
+        self.assertFalse((self.fixture.home / ".cache/dotfiles/better-beads-kanban-vsix/v2.2.3.installed").exists())
 
     def test_bbk_failed_post_install_list_does_not_write_marker(self) -> None:
         self.make_bbk_cli()
@@ -256,7 +256,7 @@ set -e
         self.assert_success(result)
         self.assertIn("Failed listing VS Code extensions", result.stdout)
         self.assertIn("continuing attachment", result.stdout)
-        self.assertFalse((self.fixture.home / ".cache/dotfiles/better-beads-kanban-vsix/v2.2.2.installed").exists())
+        self.assertFalse((self.fixture.home / ".cache/dotfiles/better-beads-kanban-vsix/v2.2.3.installed").exists())
 
     def test_load_opencode_env_preserves_allexport_state(self) -> None:
         config_dir = self.fixture.home / ".config" / "opencode"
