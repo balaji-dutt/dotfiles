@@ -311,6 +311,7 @@ opencode_managed_asset_names() {
     AGENTS.md \
     agents \
     commands \
+    compat \
     opencode-notifier.json \
     opencode-profile.sh \
     opencode-quota \
@@ -330,6 +331,12 @@ opencode_managed_path_is_allowed() {
     AGENTS.md | \
       agents | agents/* | \
       commands | commands/* | \
+      compat | compat/auth-choice | compat/auth-choice/auth | compat/dcp-output | \
+      compat/USAGE.md | \
+      compat/auth-choice/package.json | compat/auth-choice/package-lock.json | \
+      compat/auth-choice/server.js | compat/auth-choice/compat.mjs | \
+      compat/auth-choice/auth/server.js | \
+      compat/dcp-output/package.json | compat/dcp-output/server.js | compat/dcp-output/filter.mjs | \
       opencode-notifier.json | \
       opencode-profile.sh | \
       opencode-quota | opencode-quota/* | \

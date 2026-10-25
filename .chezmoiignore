@@ -178,6 +178,19 @@ Documents/PowerShell
 !.config/opencode/agents/**
 !.config/opencode/commands/
 !.config/opencode/commands/**
+!.config/opencode/compat/
+!.config/opencode/compat/USAGE.md
+!.config/opencode/compat/auth-choice/
+!.config/opencode/compat/auth-choice/package.json
+!.config/opencode/compat/auth-choice/package-lock.json
+!.config/opencode/compat/auth-choice/server.js
+!.config/opencode/compat/auth-choice/compat.mjs
+!.config/opencode/compat/auth-choice/auth/
+!.config/opencode/compat/auth-choice/auth/server.js
+!.config/opencode/compat/dcp-output/
+!.config/opencode/compat/dcp-output/package.json
+!.config/opencode/compat/dcp-output/server.js
+!.config/opencode/compat/dcp-output/filter.mjs
 !.config/opencode/opencode-notifier.json
 !.config/opencode/opencode-profile.sh
 !.config/opencode/opencode-sync-workspace-overrides.sh
@@ -222,6 +235,10 @@ Documents/PowerShell
 {{ end }}
 
 {{/* Global Ignores (repo metadata / stuff that should not be applied anywhere) */}}
+.config/opencode/compat/**/node_modules
+.config/opencode/compat/**/node_modules/**
+Documents/development/container-dotfiles/dotfiles/.config/opencode/compat/**/node_modules
+Documents/development/container-dotfiles/dotfiles/.config/opencode/compat/**/node_modules/**
 {{/* Local AI worktree/session artifacts */}}
 .ai-wt/
 .ai-wt/**

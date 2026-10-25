@@ -30,6 +30,17 @@ UNSLOP_SKILLS = (
     "unslop-help", "unslop-reasoning", "unslop-review",
 )
 CONTAINER_DOTFILES = REPO_ROOT / "private_Documents/development/container-dotfiles/dotfiles"
+COMPAT_FILES = (
+    "compat/USAGE.md",
+    "compat/auth-choice/package.json",
+    "compat/auth-choice/package-lock.json",
+    "compat/auth-choice/server.js",
+    "compat/auth-choice/compat.mjs",
+    "compat/auth-choice/auth/server.js",
+    "compat/dcp-output/package.json",
+    "compat/dcp-output/server.js",
+    "compat/dcp-output/filter.mjs",
+)
 
 
 @unittest.skipUnless(os.name != "nt" and BASH, "POSIX bash is required")
@@ -59,6 +70,82 @@ class DevcontainerLifecycleTests(unittest.TestCase):
 
     def assert_success(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_opencode_materializes_compat_and_preserves_local_dependencies(self) -> None:
+        source = self.fixture.root / "compat source"
+        target = self.fixture.root / "compat target"
+        state_dir = self.fixture.root / "compat state"
+        for relative in COMPAT_FILES:
+            destination = source / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(
+                CONTAINER_DOTFILES / "private_dot_config/opencode" / relative,
+                destination,
+            )
+        dependency = "compat/auth-choice/node_modules/fixture/index.js"
+        source_dependency = source / dependency
+        source_dependency.parent.mkdir(parents=True)
+        source_dependency.write_bytes(b"source dependency\n")
+        source_only = source / "compat/auth-choice/node_modules/source-only/index.js"
+        source_only.parent.mkdir(parents=True)
+        source_only.write_bytes(b"must not materialize\n")
+        local_files = {
+            dependency: b"target-local dependency\n",
+            "compat/auth-choice/local-only.txt": b"unmanaged auth file\n",
+            "compat/dcp-output/local-only.txt": b"unmanaged DCP file\n",
+        }
+        for relative, payload in local_files.items():
+            destination = target / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(payload)
+        script = (
+            'set -e; source "$1"; '
+            'materialize_opencode_managed_assets_from "$2" "$3" "$4"'
+        )
+        args = (str(COMMON), str(source), str(target), str(state_dir))
+        env = dict(
+            self.env,
+            OPENCODE_MANAGED_BACKUP_ROOT=str(self.fixture.root / "compat backups"),
+        )
+        manifest_path = state_dir / "managed-assets.tsv"
+
+        def materialize() -> bytes:
+            self.assert_success(self.run_bash(script, *args, env=env))
+            manifest = manifest_path.read_bytes()
+            self.assertNotIn(b"node_modules", manifest)
+            for relative, payload in local_files.items():
+                self.assertEqual((target / relative).read_bytes(), payload)
+            self.assertFalse((target / "compat/auth-choice/node_modules/source-only").exists())
+            return manifest
+
+        manifest = materialize()
+        self.assertEqual(
+            {line[2:] for line in manifest.decode().splitlines() if line.startswith("f\t")},
+            set(COMPAT_FILES),
+        )
+        self.assertEqual(
+            {line[2:] for line in manifest.decode().splitlines() if line.startswith("d\t")},
+            {"compat", "compat/auth-choice", "compat/auth-choice/auth", "compat/dcp-output"},
+        )
+        for relative in COMPAT_FILES:
+            installed = target / relative
+            self.assertTrue(installed.is_file(), relative)
+            self.assertFalse(installed.is_symlink(), relative)
+            self.assertEqual(installed.read_bytes(), (source / relative).read_bytes())
+        self.assertEqual(materialize(), manifest)
+        updated, stale = "compat/auth-choice/compat.mjs", "compat/auth-choice/auth/server.js"
+        (source / updated).write_bytes(b"updated fixture\n")
+        (source / stale).unlink()
+        manifest = materialize()
+        self.assertEqual((target / updated).read_bytes(), b"updated fixture\n")
+        self.assertFalse((target / stale).exists())
+        self.assertNotIn(f"f\t{stale}\n".encode(), manifest)
+        self.assertEqual(materialize(), manifest)
+        shutil.rmtree(source / "compat")
+        self.assertEqual(materialize(), b"")
+        for relative in COMPAT_FILES:
+            self.assertFalse((target / relative).exists(), relative)
+        self.assertEqual(materialize(), b"")
 
     def test_lifecycle_scripts_are_source_safe_and_dispatchable(self) -> None:
         cases = (

@@ -275,6 +275,11 @@ private_Documents/development/container-dotfiles/dotfiles/private_dot_config/ope
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/attestation/shared/source.mjs	script-extension
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/attestation/shared/storage.mjs	script-extension
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/attestation/sources.mjs	script-extension
+private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/auth-choice/auth/server.js	script-extension
+private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/auth-choice/compat.mjs	script-extension
+private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/auth-choice/server.js	script-extension
+private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/dcp-output/filter.mjs	script-extension
+private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/dcp-output/server.js	script-extension
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/opencode-profile.sh	script-extension,shebang
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/plugins/opencode-agent-attestation.js	script-extension
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/plugins/opencode-feature-ci-reminder.js	script-extension
@@ -314,6 +319,11 @@ private_dot_config/opencode/attestation/shared/records.mjs	script-extension
 private_dot_config/opencode/attestation/shared/source.mjs	script-extension
 private_dot_config/opencode/attestation/shared/storage.mjs	script-extension
 private_dot_config/opencode/attestation/sources.mjs	script-extension
+private_dot_config/opencode/compat/auth-choice/auth/server.js	script-extension
+private_dot_config/opencode/compat/auth-choice/compat.mjs	script-extension
+private_dot_config/opencode/compat/auth-choice/server.js	script-extension
+private_dot_config/opencode/compat/dcp-output/filter.mjs	script-extension
+private_dot_config/opencode/compat/dcp-output/server.js	script-extension
 private_dot_config/opencode/opencode-profile.sh	script-extension,shebang
 private_dot_config/opencode/opencode-sync-workspace-overrides.sh	script-extension,shebang
 private_dot_config/opencode/plugins/opencode-agent-attestation.js	script-extension
@@ -362,6 +372,8 @@ tests/support/fixtures.py	script-extension
 tests/support/github_fixtures.py	script-extension
 tests/support/node-plugin-fixture.mjs	script-extension
 tests/support/notification_platform.py	script-extension
+tests/support/opencode_compat/filter.test.mjs	script-extension
+tests/support/opencode_compat/packaging.test.mjs	script-extension
 tests/support/opencode_dcp_runtime/build.mjs	script-extension
 tests/support/opencode_dcp_runtime/driver.mjs	script-extension
 tests/support/opencode_dcp_runtime/measurements.mjs	script-extension
@@ -433,6 +445,7 @@ tests/test_macos_lifecycle_boundaries.py	script-extension
 tests/test_macos_maintenance.py	script-extension
 tests/test_macos_shell_startup_smoke.py	script-extension
 tests/test_managed_ai_adapters.py	script-extension
+tests/test_opencode_compat_packaging.py	script-extension
 tests/test_opencode_dcp_runtime.py	script-extension
 tests/test_opencode_notifier_bridge.py	script-extension,shebang
 tests/test_opencode_plugin_runtime.py	script-extension

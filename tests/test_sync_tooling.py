@@ -18,6 +18,17 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 ASSETS = REPO_ROOT / "assets"
 WRAPPER_TEMPLATE = REPO_ROOT / "bin" / "executable_sync-devcontainer-all.sh.tmpl"
 BASH = shutil.which("bash")
+COMPAT_FILES = (
+    "compat/USAGE.md",
+    "compat/auth-choice/package.json",
+    "compat/auth-choice/package-lock.json",
+    "compat/auth-choice/server.js",
+    "compat/auth-choice/compat.mjs",
+    "compat/auth-choice/auth/server.js",
+    "compat/dcp-output/package.json",
+    "compat/dcp-output/server.js",
+    "compat/dcp-output/filter.mjs",
+)
 
 
 @unittest.skipUnless(os.name != "nt" and BASH, "POSIX bash is required")
@@ -131,6 +142,81 @@ class SyncToolingTests(unittest.TestCase):
         second = self.run_bash(script)
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertIn("Devcontainer asset sync complete: no changes.", second.stdout)
+        self.assertEqual(self.target_snapshot(target), before)
+
+    def test_asset_sync_compat_exact_files_preserve_local_dependencies(self) -> None:
+        script = self.copy_asset("sync-devcontainer-assets.sh")
+        raw = (REPO_ROOT / "configs/devcontainer-sync.jsonc").read_text(encoding="utf-8")
+        manifest = json.loads("\n".join(
+            line for line in raw.splitlines()
+            if not line.lstrip().startswith("//")
+        ))
+        spec = next(
+            item for item in manifest["shared"]["mirrors"]
+            if item["name"] == "opencode-user-config"
+        )
+        self.assertCountEqual(
+            [item for item in spec["include"] if item.startswith("compat")],
+            COMPAT_FILES,
+        )
+        self.assertTrue(spec["cleanup_managed"])
+        fixture_manifest = self.root / "configs/devcontainer-sync.jsonc"
+        fixture_manifest.parent.mkdir(parents=True)
+        fixture_manifest.write_text(json.dumps({
+            "$schema": manifest["$schema"],
+            "schema_version": manifest["schema_version"],
+            "shared": {"mirrors": [spec]},
+        }), encoding="utf-8")
+        source = self.root / spec["source_root"]
+        target = self.root / spec["target_root"]
+        for relative in COMPAT_FILES:
+            destination = source / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / spec["source_root"] / relative, destination)
+        dependency = "compat/auth-choice/node_modules/fixture/index.js"
+        local_files = {
+            dependency: b"target-local dependency\n",
+            "compat/dcp-output/node_modules/local/index.js": b"local DCP tree\n",
+            "compat/local-only.txt": b"unmanaged\n",
+        }
+        for relative, payload in local_files.items():
+            destination = target / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(payload)
+        for relative in (
+            dependency,
+            "compat/auth-choice/node_modules/source-only/index.js",
+            "compat/not-enumerated.mjs",
+        ):
+            destination = source / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(b"source-only\n")
+
+        def assert_local_files() -> None:
+            for relative, payload in local_files.items():
+                self.assertEqual((target / relative).read_bytes(), payload)
+            self.assertFalse((target / "compat/auth-choice/node_modules/source-only").exists())
+            self.assertFalse((target / "compat/not-enumerated.mjs").exists())
+
+        first = self.run_bash(script)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertIn("9 file(s) updated, 0 stale file(s) removed", first.stdout)
+        for relative in COMPAT_FILES:
+            self.assertEqual((target / relative).read_bytes(), (source / relative).read_bytes())
+        assert_local_files()
+        updated, stale = "compat/auth-choice/compat.mjs", "compat/auth-choice/auth/server.js"
+        (source / updated).write_bytes(b"updated fixture\n")
+        (source / stale).unlink()
+        second = self.run_bash(script)
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertIn("1 file(s) updated, 1 stale file(s) removed", second.stdout)
+        self.assertEqual((target / updated).read_bytes(), b"updated fixture\n")
+        self.assertFalse((target / stale).exists())
+        assert_local_files()
+        before = self.target_snapshot(target)
+        third = self.run_bash(script)
+        self.assertEqual(third.returncode, 0, third.stdout + third.stderr)
+        self.assertIn("Devcontainer asset sync complete: no changes.", third.stdout)
         self.assertEqual(self.target_snapshot(target), before)
 
     def test_asset_sync_rejects_missing_roots_and_invalid_schema(self) -> None:

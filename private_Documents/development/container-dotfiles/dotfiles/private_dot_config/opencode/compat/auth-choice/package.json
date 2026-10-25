@@ -1,0 +1,8 @@
+{
+  "name": "anthropic-tool-choice-compat",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@ex-machina/opencode-anthropic-auth": ">=2.0.0-0 <3.0.0"
+  }
+}
