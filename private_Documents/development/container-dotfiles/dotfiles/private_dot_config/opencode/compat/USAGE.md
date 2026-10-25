@@ -12,6 +12,9 @@ Your existing OpenCode v1 bridge and configuration remain unchanged.
 | `auth-choice/` | Repair named tool choices before unmodified ex-machina auth | OpenCode 2.x and ex-machina auth 2.x, subject to capability checks |
 | `auth-choice/auth/` | Re-export that same installation's upstream auth entry | OpenCode v2 only |
 | `dcp-output/` | Remove a terminal standalone compact marker before display and persistence | OpenCode 2.x, active DCP 3.x, recognized Anthropic Messages HTTP/SSE |
+| `agent-identity/` | Add request-local agent identity without replacing built-in model identity | Major 2+ with the primary context hook; no full-history attribution |
+| `agent-attestation/` | Collect bounded live contribution evidence and optionally hand it to a commit wrapper | Major 2+ with native step events, tool hooks and verifiable session ancestry |
+| `websearch-cited/` | Register cited search with explicit ordered credential references | Major 2 with tool transforms and targeted integration connection APIs |
 
 Our two sidecars have v1 no-op adapters. **The upstream 2.x auth loader does
 not support v1.** Replacing the bridge while staying on OpenCode v1 would
@@ -21,6 +24,111 @@ Do not register this bundle's 2.x auth loader in a v1 configuration.
 No upstream auth or DCP source is vendored or patched. The auth sidecar and
 the one-line auth loader resolve the same target-local `node_modules` tree.
 DCP output compatibility has no additional package dependencies.
+The three identity, attestation and search packages are also dependency-free.
+All three default to disabled and provide an inert v1 surface. They do not
+resolve credentials, make requests or install anything during setup.
+
+## Identity and attestation boundaries
+
+`agent-identity` adds one owned structured text part on the primary context
+hook, using that request's agent name. Agent switches and concurrent sessions
+do not share remembered identities. It preserves built-in model identity.
+It does **not** register `agent_attribution`: complete session history is not
+available through the inspected plugin context. This is not full parity with
+the upstream identity package.
+
+`agent-attestation` records observed completed steps with positive output or
+reasoning usage, exact runtime model/agent identity and verified parent links.
+Its `compat-v2` ledger is separate from v1 state. Persisted records recover
+previous observations, not missing history; no event replay, historical
+backfill or cross-version ledger migration is claimed.
+
+Same-root observed Plan descendants and same-session Plan-to-Build work can
+contribute without a receipt. An unrelated planning session needs an explicitly
+selected, already verified receipt with matching issue, branch, worktree and
+commit reference. Invocation alone and configured model defaults are not
+evidence. New v2 approval-receipt production remains blocked.
+
+Collection requires verified directory and workspace ownership at every parent
+hop. **The inspected 2.0.28 public session location is directory-only, so
+workspace-scoped contexts fail closed for both persistence and handoff.**
+Directory-only fixtures do not qualify workspace-scoped runtime collection.
+Source-definition pairs are disabled until authoritative origin and effective
+text capture/reload checks are qualified. Direct PowerShell rewriting is also
+disabled; unsupported cases retain the wrapper's tool-only fallback.
+
+Container materialization admits only the five existing support modules needed
+by this package, not the full v1 attestation tree. Unmanaged target files are
+preserved. Existing `attestation` or `attestation/shared` symlinks and
+non-directory conflicts are refused without changing managed target assets.
+The whole materialization run stops until those conflicts are resolved,
+including runs that would otherwise only remove stale support files.
+
+The options `enabled: true`, `handoffMode: "command"` and `dialect: "bash"`
+are all needed for command handoff. The actual host shell is not discovered
+automatically. Recognized literal wrapper commands receive invocation-local
+metadata; other inputs are preserved. The rewrite is designed to run before
+normal permission evaluation; actual-host ordering remains unqualified.
+Metadata can appear in commands, permission resources, job displays or errors.
+No secrets, prompt text or private absolute source paths belong in the payload.
+An existing explicit payload is preserved.
+
+The current committing step may supply provisional evidence only to that
+invocation's payload when its exact observed step owns the tool call. It is
+not persisted by a before-hook attempt: denial or cancellation does not invent
+a completed contribution. Actual wrapper execution establishes participation;
+the hook never waits for its own step's final usage. Offline Bash observer
+wrappers exercise quoting and exit status, not OpenCode permission ordering.
+
+Bounds are two seconds per collection/handoff, sixteen ancestry hops, 128
+in-flight operations and 2,048 snapshots, with the shared eight-participant
+handoff limit. Disposal and elapsed deadlines guard publication. A synchronous
+filesystem syscall is not interruptible, so this is not a hard real-time I/O
+guarantee. Diagnostics contain bounded fixed codes, not raw errors or secrets.
+
+## Explicit cited-search options
+
+`websearch-cited/example-options.json` is an **inactive** options example, not
+a registration. It preserves `openai → anthropic → anthropic-api` selection
+order, but its Anthropic selection uses a host key, not legacy OAuth parity.
+Do not copy it into active configuration as a migration shortcut.
+
+Options require `version: 1`, explicit `enabled: true` and one to sixteen
+unique ordered selections. Each specifies an ID, transport, model and one to
+eight ordered credential sources. Sources are named environment variables or
+selected host integration connections; literal keys, tokens, headers, auth
+files, external references and unknown fields are rejected. Only OpenAI
+reasoning effort, reasoning summary and text verbosity settings are allowed.
+Provider catalog order and a reconstructed v1 merged config are not used.
+`anthropic-api` accepts only the explicit `ANTHROPIC_API_KEY` environment source;
+it does not silently borrow the Anthropic OAuth connection.
+
+Host resolution uses only references returned by the selected integration's
+`active()` call. OAuth requires the selected method and `acknowledgeRefresh:
+true` **before** resolution. The host can refresh and persist credentials during
+`resolve()`; kind/method validation occurs afterward and cannot undo that work.
+The adapter neither activates credentials nor independently refreshes them.
+Expired or unsupported resolved credentials fail safely.
+
+| Search path | Implemented and offline fixture-tested | Actual host / live qualification |
+| --- | --- | --- |
+| OpenAI, Anthropic, Google and OpenRouter API keys | Yes, including v1 request/format parity fixtures | Not run |
+| OpenAI `chatgpt-browser` and `chatgpt-headless` OAuth | Yes, with synthetic credentials and host-owned renewal | Not run |
+| Anthropic/Google OAuth and other methods | Blocked; rejection coverage only | Not run |
+
+Each invocation has a thirty-second deadline; 128 invocations and 32 unsettled
+connection resolutions are allowed. Resolution is coalesced without evicting
+pending work to start another refresh. Cancelling one caller does not cancel
+another. Cancellation stops waiting, requests and fallback for that caller and
+discards late results. The host resolver has no AbortSignal: an in-flight host
+refresh may still finish and persist after cancellation. No cancellation claim
+extends to that host-owned work.
+
+The v2 transport derives request construction and citation formatting from v1
+without importing or refactoring the active plugin. This temporary duplication
+ends with approved v1 retirement or a separately approved shared-core extraction
+that preserves both suites. Fixture parity is not provider eligibility, OAuth
+account-safety or live grounded-search qualification.
 
 ## Explicit provisioning, not activation
 

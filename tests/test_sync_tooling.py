@@ -28,6 +28,18 @@ COMPAT_FILES = (
     "compat/dcp-output/package.json",
     "compat/dcp-output/server.js",
     "compat/dcp-output/filter.mjs",
+    "compat/agent-identity/package.json",
+    "compat/agent-identity/server.js",
+    "compat/agent-attestation/package.json",
+    "compat/agent-attestation/server.js",
+    "compat/agent-attestation/collector.mjs",
+    "compat/agent-attestation/capture.mjs",
+    "compat/websearch-cited/package.json",
+    "compat/websearch-cited/server.js",
+    "compat/websearch-cited/options.mjs",
+    "compat/websearch-cited/credentials.mjs",
+    "compat/websearch-cited/transport.mjs",
+    "compat/websearch-cited/example-options.json",
 )
 
 
@@ -200,7 +212,7 @@ class SyncToolingTests(unittest.TestCase):
 
         first = self.run_bash(script)
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
-        self.assertIn("9 file(s) updated, 0 stale file(s) removed", first.stdout)
+        self.assertIn(f"{len(COMPAT_FILES)} file(s) updated, 0 stale file(s) removed", first.stdout)
         for relative in COMPAT_FILES:
             self.assertEqual((target / relative).read_bytes(), (source / relative).read_bytes())
         assert_local_files()

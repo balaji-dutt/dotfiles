@@ -224,10 +224,11 @@ Native Windows commit commands require PowerShell 7 and the `.ps1`
 wrappers; the refusing `.cmd` stubs are not supported. No Bash, WSL, `jq`, or
 Unix hashing utility is required by the native Windows plugins themselves.
 
-OpenCode supplies `AI_ATTESTATION_JSON` through its invocation-local `shell.env`
-hook. Claude uses `PreToolUse` to rewrite a recognized wrapper invocation,
-preserving other tool inputs without granting permission. Run the direct
-wrapper as the entire shell command from the repository working directory.
+The active v1 OpenCode plugin supplies `AI_ATTESTATION_JSON` through its
+invocation-local `shell.env` hook. Claude uses `PreToolUse` to rewrite a
+recognized wrapper invocation, preserving other tool inputs without granting
+permission. Run the direct wrapper as the entire shell command from the
+repository working directory.
 Both collectors also recognize a literal `agent-wt-merge no-ff` invocation
 with a matching `--actor opencode|claude` (or `--actor=...`) and at least one
 `-m`/`--message` paragraph. The helper carries the invocation-scoped payload
@@ -266,6 +267,50 @@ substitutions, redirects, and ambiguous commands do not receive the rich
 producer handoff and can yield tool-only trailers. Explicit caller payloads
 are not overwritten. Set the shell tool's working directory to the repository
 for direct wrapper calls; run `git status` and `git log` in separate calls.
+
+### Inactive v2 producer
+
+`~/.config/opencode/compat/agent-attestation/` is a separate, disabled package
+outside plugin autodiscovery. It does not replace the active v1 producer or
+change the commit wrappers and handoff schema. Its `compat-v2` ledger namespace
+does not migrate or consume the v1 contribution ledger.
+
+Native step events supply exact agent/model snapshots. Completed steps require
+positive output or reasoning usage and verified session ancestry before ledger
+publication. Persistent records recover earlier observations, not unseen
+history. The inspected plugin context has no complete history reader.
+Workspace IDs must match at every ancestry hop; the inspected 2.0.28 public
+session location is directory-only, so workspace-scoped collection and handoff
+fail closed. Directory-only fixture success is not workspace qualification.
+
+Command handoff requires `enabled: true`, `handoffMode: "command"` and an
+explicit supported `dialect: "bash"`. It rewrites recognized literal commands
+using the owning tool's identity. The rewrite is designed to precede normal
+permission evaluation; actual-host ordering remains unqualified. It does not
+guess ownership in the identity-free v2 shell environment hook. Serialized
+metadata may be visible in commands, permission resources and job diagnostics.
+An explicit caller payload is preserved; unsupported forms remain untouched.
+The resolved host shell is not discovered automatically.
+
+The current committing step may enter only that invocation's payload when its
+observed snapshot owns the exact assistant/tool call. Actual wrapper execution
+establishes participation; a before-hook attempt is not persisted and denied
+tools do not fabricate completed evidence. Final usage arrives after tools
+settle, so the hook does not wait for its own step to finish.
+
+Observed same-session Plan-to-Build work and same-root Plan descendants remain
+eligible under these evidence rules and participant bounds, without receipts.
+Unrelated planning sessions still require explicit verified receipt selection
+with matching issue, branch, worktree and `Refs:`. No new v2 receipt producer is
+registered. Invocation alone, current model selection and newest-file guesses
+do not establish planner contribution.
+
+Source-definition pairs and direct PowerShell rewriting are disabled pending
+origin/capture and execution-contract qualification. Unavailable evidence keeps
+the wrapper's tool-only fallback. Full-history `agent_attribution` is a separate
+blocked tool, not part of this producer. Offline event and Bash observer-wrapper
+tests do not establish actual-host ordering, permission UX, native Windows or
+live-provider qualification. See the [inactive bundle's support boundary](../private_dot_config/opencode/compat/USAGE.md).
 
 ### Evidence and limits
 

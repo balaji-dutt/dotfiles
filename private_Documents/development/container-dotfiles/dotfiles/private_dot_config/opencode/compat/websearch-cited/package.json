@@ -1,0 +1,7 @@
+{
+  "name": "dotfiles-websearch-cited-compat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "server.js"
+}

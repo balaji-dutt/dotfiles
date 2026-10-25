@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import unittest
@@ -23,6 +24,26 @@ FILES = (
     "compat/dcp-output/package.json",
     "compat/dcp-output/server.js",
     "compat/dcp-output/filter.mjs",
+    "compat/agent-identity/package.json",
+    "compat/agent-identity/server.js",
+    "compat/agent-attestation/package.json",
+    "compat/agent-attestation/server.js",
+    "compat/agent-attestation/collector.mjs",
+    "compat/agent-attestation/capture.mjs",
+    "compat/websearch-cited/package.json",
+    "compat/websearch-cited/server.js",
+    "compat/websearch-cited/options.mjs",
+    "compat/websearch-cited/credentials.mjs",
+    "compat/websearch-cited/transport.mjs",
+    "compat/websearch-cited/example-options.json",
+)
+ADAPTERS = ("agent-identity", "agent-attestation", "websearch-cited")
+ATTESTATION_SUPPORT = (
+    "attestation/approvals.mjs",
+    "attestation/shared/commands.mjs",
+    "attestation/shared/process.mjs",
+    "attestation/shared/records.mjs",
+    "attestation/shared/storage.mjs",
 )
 AUTH = "@ex-machina/opencode-anthropic-auth"
 AUTH_RANGE = ">=2.0.0-0 <3.0.0"
@@ -80,6 +101,13 @@ class OpenCodeCompatPackagingTests(unittest.TestCase):
         self.assertTrue(dcp["private"])
         self.assertNotIn("dependencies", dcp)
         self.assertNotIn("scripts", dcp)
+        for name in ADAPTERS:
+            metadata = json.loads((SOURCE / f"compat/{name}/package.json").read_text())
+            self.assertTrue(metadata["private"])
+            self.assertEqual(metadata["type"], "module")
+            self.assertEqual(metadata["main"], "server.js")
+            for field in ("dependencies", "peerDependencies", "scripts"):
+                self.assertNotIn(field, metadata)
 
     def test_unregistered_and_outside_autodiscovery(self) -> None:
         active = (
@@ -96,6 +124,9 @@ class OpenCodeCompatPackagingTests(unittest.TestCase):
                 self.assertNotIn("compat/dcp-output", text)
                 self.assertNotIn("anthropic-tool-choice-compat", text)
                 self.assertNotIn("dcp-output-compat", text)
+                for name in ADAPTERS:
+                    self.assertNotIn(f"compat/{name}", text)
+                    self.assertNotIn(f"dotfiles-{name}-compat", text)
         for relative in FILES:
             self.assertNotIn("plugins", Path(relative).parts)
             self.assertNotIn("plugin", Path(relative).parts)
@@ -145,10 +176,38 @@ class OpenCodeCompatPackagingTests(unittest.TestCase):
                 self.assertFalse(any("node_modules" in name for name in normalized))
 
     @unittest.skipUnless(shutil.which("node"), "Node unavailable")
+    def test_new_adapter_import_closure_in_disposable_managed_targets(self) -> None:
+        with isolated_environment() as fixture:
+            for index, base in enumerate((SOURCE, MIRROR)):
+                target = fixture.root / f"managed-{index}"
+                closure = {item for item in FILES if any(item.startswith(f"compat/{name}/") for name in ADAPTERS)} | set(ATTESTATION_SUPPORT)
+                for relative in closure:
+                    destination = target / relative
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    self.assertEqual((base / relative).read_bytes(), (SOURCE / relative).read_bytes())
+                    shutil.copy2(base / relative, destination)
+                for relative in closure:
+                    if Path(relative).suffix not in (".js", ".mjs"):
+                        continue
+                    text = (target / relative).read_text()
+                    for specifier in re.findall(r"(?:from\s*|import\s*)['\"]([^'\"]+)['\"]", text):
+                        if specifier.startswith("."):
+                            dependency = ((target / relative).parent / specifier).resolve()
+                            self.assertTrue(dependency.is_relative_to(target.resolve()))
+                            self.assertTrue(dependency.is_file(), f"{relative}: {specifier}")
+                        else:
+                            self.assertTrue(specifier.startswith("node:"), specifier)
+                result = subprocess.run(
+                    ["node", "--input-type=module", "-e", "import assert from 'node:assert/strict'; import {pathToFileURL} from 'node:url'; globalThis.fetch=()=>assert.fail('network'); for(const file of process.argv.slice(1)){const {default:p}=await import(pathToFileURL(file)); assert.equal(typeof p.id,'string'); assert.equal(typeof p.setup,'function'); assert.deepEqual(await p.server(),{}); await p.setup({app:{version:'2.0.28'},options:{}}); await p.setup({app:{version:'1.18.35'},options:{enabled:true}});}", *[str(target / f"compat/{name}/server.js") for name in ADAPTERS]],
+                    cwd=fixture.root, env=fixture.env, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node unavailable")
     def test_offline_node_contracts_without_installed_dependencies(self) -> None:
         with isolated_environment() as fixture:
             result = subprocess.run(
-                ["node", "--test", str(ROOT / "tests/support/opencode_compat/packaging.test.mjs"), str(ROOT / "tests/support/opencode_compat/filter.test.mjs")],
+                ["node", "--test", *[str(ROOT / f"tests/support/opencode_compat/{name}.test.mjs") for name in ("packaging", "filter", "identity", "attestation", "websearch")]],
                 cwd=ROOT, env=fixture.env, capture_output=True, text=True, timeout=45,
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

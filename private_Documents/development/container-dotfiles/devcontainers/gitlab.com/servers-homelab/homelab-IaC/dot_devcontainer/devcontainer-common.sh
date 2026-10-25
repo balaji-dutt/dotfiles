@@ -310,6 +310,7 @@ opencode_managed_asset_names() {
   printf '%s\n' \
     AGENTS.md \
     agents \
+    attestation \
     commands \
     compat \
     opencode-notifier.json \
@@ -330,6 +331,9 @@ opencode_managed_path_is_allowed() {
   case "$relpath" in
     AGENTS.md | \
       agents | agents/* | \
+      attestation | attestation/shared | attestation/approvals.mjs | \
+      attestation/shared/commands.mjs | attestation/shared/process.mjs | \
+      attestation/shared/records.mjs | attestation/shared/storage.mjs | \
       commands | commands/* | \
       compat | compat/auth-choice | compat/auth-choice/auth | compat/dcp-output | \
       compat/USAGE.md | \
@@ -337,6 +341,12 @@ opencode_managed_path_is_allowed() {
       compat/auth-choice/server.js | compat/auth-choice/compat.mjs | \
       compat/auth-choice/auth/server.js | \
       compat/dcp-output/package.json | compat/dcp-output/server.js | compat/dcp-output/filter.mjs | \
+      compat/agent-identity | compat/agent-identity/package.json | compat/agent-identity/server.js | \
+      compat/agent-attestation | compat/agent-attestation/package.json | \
+      compat/agent-attestation/server.js | compat/agent-attestation/collector.mjs | compat/agent-attestation/capture.mjs | \
+      compat/websearch-cited | compat/websearch-cited/package.json | compat/websearch-cited/server.js | \
+      compat/websearch-cited/options.mjs | compat/websearch-cited/credentials.mjs | \
+      compat/websearch-cited/transport.mjs | compat/websearch-cited/example-options.json | \
       opencode-notifier.json | \
       opencode-profile.sh | \
       opencode-quota | opencode-quota/* | \
@@ -453,6 +463,8 @@ build_opencode_managed_manifest() {
       relpath="${entry#"$source_dir"/}"
       if opencode_managed_path_is_runtime_generated "$relpath"; then
         continue
+      elif [[ "$managed_name" == attestation ]] && ! opencode_managed_path_is_allowed "$relpath"; then
+        continue
       elif [[ -L "$entry" ]]; then
         echo "ERROR: OpenCode managed source symlinks are not supported: $entry" >&2
         return 1
@@ -473,6 +485,7 @@ remove_opencode_managed_asset_links() {
   opencode_config_dir="$1"
 
   while IFS= read -r managed_name; do
+    [[ "$managed_name" == attestation ]] && continue
     dst="$opencode_config_dir/$managed_name"
     if [[ -L "$dst" ]]; then
       rm -f "$dst"
@@ -590,7 +603,7 @@ materialize_opencode_managed_assets_from() (
   set -Eeuo pipefail
 
   local source_dir opencode_config_dir state_dir manifest_path
-  local raw_manifest new_manifest previous_manifest stale_dirs source_entries
+  local raw_manifest new_manifest previous_manifest stale_dirs source_entries relpath dst
   source_dir="$1"
   opencode_config_dir="$2"
   state_dir="$3"
@@ -619,6 +632,14 @@ materialize_opencode_managed_assets_from() (
   else
     echo "WARN: Ignoring invalid OpenCode managed manifest; stale cleanup is disabled for this run." >&2
   fi
+
+  for relpath in attestation attestation/shared; do
+    dst="$opencode_config_dir/$relpath"
+    if [[ -L "$dst" || ( -e "$dst" && ! -d "$dst" ) ]]; then
+      echo "ERROR: OpenCode attestation directory must be a real directory: $dst" >&2
+      return 1
+    fi
+  done
 
   remove_opencode_managed_asset_links "$opencode_config_dir"
   remove_stale_opencode_managed_assets \

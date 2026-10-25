@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from tests.support.fixtures import isolated_environment, init_git_repository, run_git, write_executable
+from tests.test_opencode_compat_packaging import ATTESTATION_SUPPORT, FILES as COMPAT_FILES
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -30,17 +31,7 @@ UNSLOP_SKILLS = (
     "unslop-help", "unslop-reasoning", "unslop-review",
 )
 CONTAINER_DOTFILES = REPO_ROOT / "private_Documents/development/container-dotfiles/dotfiles"
-COMPAT_FILES = (
-    "compat/USAGE.md",
-    "compat/auth-choice/package.json",
-    "compat/auth-choice/package-lock.json",
-    "compat/auth-choice/server.js",
-    "compat/auth-choice/compat.mjs",
-    "compat/auth-choice/auth/server.js",
-    "compat/dcp-output/package.json",
-    "compat/dcp-output/server.js",
-    "compat/dcp-output/filter.mjs",
-)
+MANAGED_COMPAT_FILES = COMPAT_FILES + ATTESTATION_SUPPORT
 
 
 @unittest.skipUnless(os.name != "nt" and BASH, "POSIX bash is required")
@@ -75,13 +66,18 @@ class DevcontainerLifecycleTests(unittest.TestCase):
         source = self.fixture.root / "compat source"
         target = self.fixture.root / "compat target"
         state_dir = self.fixture.root / "compat state"
-        for relative in COMPAT_FILES:
+        for relative in MANAGED_COMPAT_FILES:
             destination = source / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(
                 CONTAINER_DOTFILES / "private_dot_config/opencode" / relative,
                 destination,
             )
+        shutil.copytree(
+            CONTAINER_DOTFILES / "private_dot_config/opencode/attestation",
+            source / "attestation",
+            dirs_exist_ok=True,
+        )
         dependency = "compat/auth-choice/node_modules/fixture/index.js"
         source_dependency = source / dependency
         source_dependency.parent.mkdir(parents=True)
@@ -93,6 +89,8 @@ class DevcontainerLifecycleTests(unittest.TestCase):
             dependency: b"target-local dependency\n",
             "compat/auth-choice/local-only.txt": b"unmanaged auth file\n",
             "compat/dcp-output/local-only.txt": b"unmanaged DCP file\n",
+            "attestation/local-only.txt": b"unmanaged attestation file\n",
+            "attestation/shared/local-only.txt": b"unmanaged shared file\n",
         }
         for relative, payload in local_files.items():
             destination = target / relative
@@ -116,18 +114,19 @@ class DevcontainerLifecycleTests(unittest.TestCase):
             for relative, payload in local_files.items():
                 self.assertEqual((target / relative).read_bytes(), payload)
             self.assertFalse((target / "compat/auth-choice/node_modules/source-only").exists())
+            self.assertFalse((target / "attestation/sources.mjs").exists())
             return manifest
 
         manifest = materialize()
         self.assertEqual(
             {line[2:] for line in manifest.decode().splitlines() if line.startswith("f\t")},
-            set(COMPAT_FILES),
+            set(MANAGED_COMPAT_FILES),
         )
         self.assertEqual(
             {line[2:] for line in manifest.decode().splitlines() if line.startswith("d\t")},
-            {"compat", "compat/auth-choice", "compat/auth-choice/auth", "compat/dcp-output"},
+            {ancestor.as_posix() for relative in MANAGED_COMPAT_FILES for ancestor in Path(relative).parents if ancestor.as_posix() != "."},
         )
-        for relative in COMPAT_FILES:
+        for relative in MANAGED_COMPAT_FILES:
             installed = target / relative
             self.assertTrue(installed.is_file(), relative)
             self.assertFalse(installed.is_symlink(), relative)
@@ -142,10 +141,82 @@ class DevcontainerLifecycleTests(unittest.TestCase):
         self.assertNotIn(f"f\t{stale}\n".encode(), manifest)
         self.assertEqual(materialize(), manifest)
         shutil.rmtree(source / "compat")
+        shutil.rmtree(source / "attestation")
         self.assertEqual(materialize(), b"")
-        for relative in COMPAT_FILES:
+        for relative in MANAGED_COMPAT_FILES:
             self.assertFalse((target / relative).exists(), relative)
         self.assertEqual(materialize(), b"")
+
+    def test_opencode_preserves_conflicting_attestation_directories(self) -> None:
+        for relative in ("attestation", "attestation/shared"):
+            for kind in ("symlink", "file"):
+                with self.subTest(relative=relative, kind=kind):
+                    case = self.fixture.root / f"conflict-{relative.replace('/', '-')}-{kind}"
+                    source, target, foreign = case / "source", case / "target", case / "foreign"
+                    for support in ATTESTATION_SUPPORT:
+                        destination = source / support
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(CONTAINER_DOTFILES / "private_dot_config/opencode" / support, destination)
+                    (source / "AGENTS.md").write_bytes(b"incoming agent instructions\n")
+                    target.mkdir(parents=True)
+                    (target / "AGENTS.md").write_bytes(b"existing agent instructions\n")
+                    conflict = target / relative
+                    conflict.parent.mkdir(parents=True, exist_ok=True)
+                    foreign.mkdir()
+                    witness = foreign / "keep.txt"
+                    witness.write_bytes(b"unmanaged content\n")
+                    if kind == "symlink":
+                        conflict.symlink_to(foreign, target_is_directory=True)
+                    else:
+                        conflict.write_bytes(b"unmanaged file\n")
+                    script = 'set -e; source "$1"; materialize_opencode_managed_assets_from "$2" "$3" "$4"'
+                    args = (str(COMMON), str(source), str(target), str(case / "state"))
+                    result = self.run_bash(script, *args)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("attestation directory must be a real directory", result.stderr)
+                    self.assertEqual((target / "AGENTS.md").read_bytes(), b"existing agent instructions\n")
+                    self.assertEqual(witness.read_bytes(), b"unmanaged content\n")
+                    if kind == "symlink":
+                        self.assertTrue(conflict.is_symlink())
+                        self.assertEqual(conflict.resolve(), foreign.resolve())
+                    else:
+                        self.assertEqual(conflict.read_bytes(), b"unmanaged file\n")
+                    shutil.rmtree(source / "attestation")
+                    self.assertNotEqual(self.run_bash(script, *args).returncode, 0)
+                    self.assertEqual(witness.read_bytes(), b"unmanaged content\n")
+                    if kind == "symlink":
+                        self.assertTrue(conflict.is_symlink())
+                    else:
+                        self.assertEqual(conflict.read_bytes(), b"unmanaged file\n")
+
+    def test_opencode_attestation_conflicts_block_stale_cleanup(self) -> None:
+        for relative in ("attestation", "attestation/shared"):
+            with self.subTest(relative=relative):
+                case = self.fixture.root / relative.replace("/", "-")
+                source, target, foreign = case / "source", case / "target", case / "foreign"
+                for support in ATTESTATION_SUPPORT:
+                    destination = source / support
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(CONTAINER_DOTFILES / "private_dot_config/opencode" / support, destination)
+                script = 'set -e; source "$1"; materialize_opencode_managed_assets_from "$2" "$3" "$4"'
+                args = (str(COMMON), str(source), str(target), str(case / "state"))
+                self.assert_success(self.run_bash(script, *args))
+                conflict = target / relative
+                shutil.rmtree(conflict)
+                foreign.mkdir()
+                witnesses = ("approvals.mjs", "commands.mjs", "shared/records.mjs", "keep.txt")
+                for name in witnesses:
+                    destination = foreign / name
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_bytes(b"foreign content\n")
+                conflict.symlink_to(foreign, target_is_directory=True)
+                shutil.rmtree(source / "attestation")
+                result = self.run_bash(script, *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("attestation directory must be a real directory", result.stderr)
+                self.assertTrue(conflict.is_symlink())
+                for name in witnesses:
+                    self.assertEqual((foreign / name).read_bytes(), b"foreign content\n")
 
     def test_lifecycle_scripts_are_source_safe_and_dispatchable(self) -> None:
         cases = (

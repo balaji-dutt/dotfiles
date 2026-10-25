@@ -1,0 +1,25 @@
+{
+  "enabled": false,
+  "version": 1,
+  "selections": [
+    {
+      "id": "openai",
+      "transport": "openai",
+      "model": "gpt-6.1-sol",
+      "settings": { "reasoningEffort": "medium" },
+      "sources": [{ "type": "integration", "integrationID": "openai", "kind": "oauth", "methodID": "chatgpt-browser", "acknowledgeRefresh": true }]
+    },
+    {
+      "id": "anthropic",
+      "transport": "anthropic",
+      "model": "claude-sonnet-4-6",
+      "sources": [{ "type": "integration", "integrationID": "anthropic", "kind": "key" }]
+    },
+    {
+      "id": "anthropic-api",
+      "transport": "anthropic",
+      "model": "claude-sonnet-4-6",
+      "sources": [{ "type": "env", "name": "ANTHROPIC_API_KEY" }]
+    }
+  ]
+}

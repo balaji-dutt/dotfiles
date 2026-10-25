@@ -3,11 +3,12 @@
 ## Delivered: inactive compatibility assets
 
 The [compatibility bundle](../../private_dot_config/opencode/compat/USAGE.md)
-contains an auth named-tool-choice sidecar and a DCP output sidecar, with exact
-container mirrors and focused packaging, filtering and materialization tests.
+contains auth named-tool-choice and DCP output sidecars, plus identity,
+live-evidence attestation and cited-search adapters, with exact container
+mirrors and focused offline packaging and materialization tests.
 They are outside plugin autodiscovery and remain unregistered. Dependency
 provisioning is explicit; apply, startup and container lifecycle do not install
-the auth dependency or activate either sidecar.
+the auth dependency or activate any adapter.
 
 - **Auth choice:** the sidecar and thin v2-only activation loader share one
   unmodified upstream auth installation. Actual upstream request/response module
@@ -35,20 +36,50 @@ decision. DCP #655 concerns the unsupported v2 `ask` approval path and is not an
 unavoidable failure of the tested default-`allow` path. Neither sidecar adds an
 approval mechanism.
 
-## Next: agent identity
+## Delivered offline: identity and live-evidence attestation
 
-Retain both model self-identity injection and the `agent_attribution` tool,
-separately from commit attestation. Recheck upstream support before choosing an
-update or local adapter, then validate the required behavior on both host
-generations. This port is not implemented by the compatibility bundle.
+**dots-cucg** packages three disabled, unregistered v2 adapters. They do
+not replace active v1 entrypoints, upstream registrations or commit wrappers.
+Eligibility uses major versions and required capabilities, not exact patches.
+The new adapters have not been qualified in an actual OpenCode host.
 
-## Next: local `websearch_cited`
+The identity adapter adds request-local agent identity and preserves built-in
+model identity. **Full-history `agent_attribution` remains blocked and is not
+registered.** The inspected public plugin context does not expose the complete
+message history needed by that tool; primary identity is not package parity.
 
-The tool is registered by the local
+Attestation retains observed exact agent/model evidence, verified ancestry and
+isolated `compat-v2` persistence. Completed positive-usage steps qualify; a
+committing step can contribute provisional invocation-only evidence when bound
+to its actual tool call. Same-session Plan-to-Build work and observed same-root
+Plan descendants remain eligible without receipts. Unrelated sessions require
+an explicitly selected verified receipt; new v2 receipt production is blocked.
+
+The 2.0.28 public session location cannot verify a workspace ID. Workspace-scoped
+collection and handoff therefore fail closed. Source-definition pairs and
+direct PowerShell rewriting are disabled pending their separate qualification.
+Offline directory-only and disposable Bash-wrapper fixtures do not establish
+actual-host event ordering, permission behavior or workspace readiness. See
+[attestation boundaries](../git-agent-attestation.md#inactive-v2-producer).
+
+## Delivered offline: local `websearch_cited`
+
+The active tool is still registered by the local
 [websearch compatibility plugin](../../private_dot_config/opencode/plugins/opencode-websearch-cited-compat.js),
-not by a prompt or a configured upstream search plugin. Its current registration
-uses the v1 config/tool hooks. A v2 adapter remains outstanding; preserve the
-public tool name, provider selection/fallback, citations and cancellation behavior.
+not by a prompt or a configured upstream search plugin. The inactive v2 adapter
+retains the name with explicit ordered selections and credential references,
+targeted host resolution, citation formatting and caller-isolated cancellation.
+
+Four API-key transports have v1 request/format parity fixtures. OpenAI browser
+and headless OAuth have synthetic method/renewal fixtures; Anthropic and Google
+OAuth remain blocked. Host resolution may refresh and persist credentials only
+after an explicit refresh acknowledgement in options. Cancelling search cannot
+abort that host-owned refresh, but prevents request/fallback continuation.
+
+These are implementation and fixture states, **not actual-host or live-search
+qualification**. The inactive example's Anthropic key is not a replacement for
+the existing OAuth path. Restoring the approved provider/auth behavior remains
+an activation gate; no provider downgrade or production switch is authorized.
 
 ## Parked work and remaining decisions
 
