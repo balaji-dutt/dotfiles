@@ -206,6 +206,12 @@ Documents/PowerShell
 !.config/opencode/compat/websearch-cited/credentials.mjs
 !.config/opencode/compat/websearch-cited/transport.mjs
 !.config/opencode/compat/websearch-cited/example-options.json
+!.config/opencode/compat/permission-capture/
+!.config/opencode/compat/permission-capture/package.json
+!.config/opencode/compat/permission-capture/server.js
+!.config/opencode/compat/permission-capture/capture.mjs
+!.config/opencode/compat/permission-capture/records.mjs
+!.config/opencode/compat/permission-capture/storage.mjs
 !.config/opencode/opencode-notifier.json
 !.config/opencode/opencode-profile.sh
 !.config/opencode/opencode-sync-workspace-overrides.sh

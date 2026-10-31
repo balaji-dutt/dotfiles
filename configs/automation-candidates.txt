@@ -284,6 +284,10 @@ private_Documents/development/container-dotfiles/dotfiles/private_dot_config/ope
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/auth-choice/server.js	script-extension
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/dcp-output/filter.mjs	script-extension
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/dcp-output/server.js	script-extension
+private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/permission-capture/capture.mjs	script-extension
+private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/permission-capture/records.mjs	script-extension
+private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/permission-capture/server.js	script-extension
+private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/permission-capture/storage.mjs	script-extension
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/websearch-cited/credentials.mjs	script-extension
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/websearch-cited/options.mjs	script-extension
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/websearch-cited/server.js	script-extension
@@ -336,6 +340,10 @@ private_dot_config/opencode/compat/auth-choice/compat.mjs	script-extension
 private_dot_config/opencode/compat/auth-choice/server.js	script-extension
 private_dot_config/opencode/compat/dcp-output/filter.mjs	script-extension
 private_dot_config/opencode/compat/dcp-output/server.js	script-extension
+private_dot_config/opencode/compat/permission-capture/capture.mjs	script-extension
+private_dot_config/opencode/compat/permission-capture/records.mjs	script-extension
+private_dot_config/opencode/compat/permission-capture/server.js	script-extension
+private_dot_config/opencode/compat/permission-capture/storage.mjs	script-extension
 private_dot_config/opencode/compat/websearch-cited/credentials.mjs	script-extension
 private_dot_config/opencode/compat/websearch-cited/options.mjs	script-extension
 private_dot_config/opencode/compat/websearch-cited/server.js	script-extension
@@ -393,6 +401,7 @@ tests/support/opencode_compat/attestation.test.mjs	script-extension
 tests/support/opencode_compat/filter.test.mjs	script-extension
 tests/support/opencode_compat/identity.test.mjs	script-extension
 tests/support/opencode_compat/packaging.test.mjs	script-extension
+tests/support/opencode_compat/permission-capture.test.mjs	script-extension
 tests/support/opencode_compat/websearch.test.mjs	script-extension
 tests/support/opencode_dcp_runtime/build.mjs	script-extension
 tests/support/opencode_dcp_runtime/driver.mjs	script-extension

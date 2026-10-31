@@ -112,6 +112,11 @@ Adopt a trust-tier × autonomy model with two operating principles:
    but currently produces 0-byte capture logs; fixing it is a prerequisite
    workstream, not an assumption.
 
+   The inactive [native-v2 replacement](../../private_dot_config/opencode/compat/USAGE.md#opt-in-permission-capture)
+   is prepared under **dots-u9ak** with offline event-to-file fixtures. The
+   active v1 recorder is unchanged; packaging does not establish deployed
+   capture or complete the prompt-budget audit prerequisite.
+
 | Tier | Scope | Autonomy | Secrets | Filesystem | Network |
 | --- | --- | --- | --- | --- | --- |
 | T0 — host config | this repo; anything mutating `$HOME` | interactive preferred; `--auto` tolerated as degraded mode once the deny set is complete | no ambient keys; deny-read all rendered secret artifacts | worktrees + evaluate Claude Code native sandbox for write-confinement | no egress control (accepted); minimize untrusted-content tools (WebFetch) |

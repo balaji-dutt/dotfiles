@@ -1,0 +1,8 @@
+{
+  "name": "dotfiles-permission-capture-compat",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "server.js",
+  "exports": "./server.js"
+}

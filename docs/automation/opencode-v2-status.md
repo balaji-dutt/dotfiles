@@ -4,8 +4,8 @@
 
 The [compatibility bundle](../../private_dot_config/opencode/compat/USAGE.md)
 contains auth named-tool-choice and DCP output sidecars, plus identity,
-live-evidence attestation and cited-search adapters, with exact container
-mirrors and focused offline packaging and materialization tests.
+live-evidence attestation, cited-search and permission-capture adapters, with
+exact container mirrors and focused offline packaging and materialization tests.
 They are outside plugin autodiscovery and remain unregistered. Dependency
 provisioning is explicit; apply, startup and container lifecycle do not install
 the auth dependency or activate any adapter.
@@ -81,6 +81,25 @@ qualification**. The inactive example's Anthropic key is not a replacement for
 the existing OAuth path. Restoring the approved provider/auth behavior remains
 an activation gate; no provider downgrade or production switch is authorized.
 
+## Prepared offline: opt-in permission capture
+
+**dots-u9ak** adds a disabled, unregistered, dependency-free native-v2 recorder.
+The active v1 recorder and its tests, permission-review skill and policies are
+unchanged. Recording needs both package enablement and an explicit start from
+the executing session; it is not enabled by an environment variable.
+
+Public native-event fixtures reach nonempty redacted disk records and public
+read/status controls, rather than directly invoking an unused legacy hook.
+Exact-session/instance isolation, quoted-secret redaction, concurrent first
+starts, bounded storage and stop/clear/disposal barriers have offline coverage.
+This is not actual-host dispatch, TUI-rendering evidence or a completed audit.
+
+Capture observes pending `permission.asked` requests only. It does not change
+permission evaluation, recover history, enroll descendants or establish client
+exclusivity. Current-instance tools cannot review old or custom logs. The
+[capture usage contract](../../private_dot_config/opencode/compat/USAGE.md#opt-in-permission-capture)
+documents controls, redaction limits and the separate activation decision.
+
 ## Parked work and remaining decisions
 
 The private DCP permission/cancellation experiments remain preserved reference
@@ -99,6 +118,8 @@ an identical generated container copy, not two independently maintained graphs.
 Other plugin and repository-specific review-loop work, focused-session
 notifications, v2 configuration, provisioning and platform rollout remain
 separate workstreams. No global switch, pilot, activation or private-fork
-retirement follows from packaging or this status note. Required peer validation
-remains deferred/blocked; synthetic tests and rendered Windows admissions do not
-establish native-platform readiness.
+retirement follows from packaging or this status note. Earlier peer-verification
+deferrals are historical: `dots-l1uu` is closed, and new permission-capture work
+uses the normal managed peer audit/test workflow. Neither that repo verification
+nor synthetic tests and rendered Windows admissions establish native OpenCode
+or native Windows runtime readiness.

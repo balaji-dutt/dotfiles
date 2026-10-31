@@ -36,8 +36,13 @@ FILES = (
     "compat/websearch-cited/credentials.mjs",
     "compat/websearch-cited/transport.mjs",
     "compat/websearch-cited/example-options.json",
+    "compat/permission-capture/package.json",
+    "compat/permission-capture/server.js",
+    "compat/permission-capture/capture.mjs",
+    "compat/permission-capture/records.mjs",
+    "compat/permission-capture/storage.mjs",
 )
-ADAPTERS = ("agent-identity", "agent-attestation", "websearch-cited")
+ADAPTERS = ("agent-identity", "agent-attestation", "websearch-cited", "permission-capture")
 ATTESTATION_SUPPORT = (
     "attestation/approvals.mjs",
     "attestation/shared/commands.mjs",
@@ -159,9 +164,10 @@ class OpenCodeCompatPackagingTests(unittest.TestCase):
                     "private_dot_config/opencode",
                     "private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode",
                 ):
-                    destination = source / prefix / "compat/auth-choice/node_modules/synthetic/index.js"
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    destination.write_text("must stay unmanaged")
+                    for package_name in ("auth-choice", "permission-capture"):
+                        destination = source / prefix / f"compat/{package_name}/node_modules/synthetic/index.js"
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        destination.write_text("must stay unmanaged")
                 config = fixture.root / "empty.toml"
                 config.write_text("")
                 managed = subprocess.run(
@@ -207,7 +213,7 @@ class OpenCodeCompatPackagingTests(unittest.TestCase):
     def test_offline_node_contracts_without_installed_dependencies(self) -> None:
         with isolated_environment() as fixture:
             result = subprocess.run(
-                ["node", "--test", *[str(ROOT / f"tests/support/opencode_compat/{name}.test.mjs") for name in ("packaging", "filter", "identity", "attestation", "websearch")]],
+                ["node", "--test", *[str(ROOT / f"tests/support/opencode_compat/{name}.test.mjs") for name in ("packaging", "filter", "identity", "attestation", "websearch", "permission-capture")]],
                 cwd=ROOT, env=fixture.env, capture_output=True, text=True, timeout=45,
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

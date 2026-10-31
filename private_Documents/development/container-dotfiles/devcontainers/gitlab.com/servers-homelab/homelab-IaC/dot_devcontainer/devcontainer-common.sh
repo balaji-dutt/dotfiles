@@ -347,6 +347,8 @@ opencode_managed_path_is_allowed() {
       compat/websearch-cited | compat/websearch-cited/package.json | compat/websearch-cited/server.js | \
       compat/websearch-cited/options.mjs | compat/websearch-cited/credentials.mjs | \
       compat/websearch-cited/transport.mjs | compat/websearch-cited/example-options.json | \
+      compat/permission-capture | compat/permission-capture/package.json | compat/permission-capture/server.js | \
+      compat/permission-capture/capture.mjs | compat/permission-capture/records.mjs | compat/permission-capture/storage.mjs | \
       opencode-notifier.json | \
       opencode-profile.sh | \
       opencode-quota | opencode-quota/* | \

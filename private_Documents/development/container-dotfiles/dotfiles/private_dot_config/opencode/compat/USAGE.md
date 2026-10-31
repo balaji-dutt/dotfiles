@@ -15,6 +15,7 @@ Your existing OpenCode v1 bridge and configuration remain unchanged.
 | `agent-identity/` | Add request-local agent identity without replacing built-in model identity | Major 2+ with the primary context hook; no full-history attribution |
 | `agent-attestation/` | Collect bounded live contribution evidence and optionally hand it to a commit wrapper | Major 2+ with native step events, tool hooks and verifiable session ancestry |
 | `websearch-cited/` | Register cited search with explicit ordered credential references | Major 2 with tool transforms and targeted integration connection APIs |
+| `permission-capture/` | Record explicitly opted-in pending permission requests for the executing session | Major 2 with native event subscription and tool transforms |
 
 Our two sidecars have v1 no-op adapters. **The upstream 2.x auth loader does
 not support v1.** Replacing the bridge while staying on OpenCode v1 would
@@ -24,8 +25,8 @@ Do not register this bundle's 2.x auth loader in a v1 configuration.
 No upstream auth or DCP source is vendored or patched. The auth sidecar and
 the one-line auth loader resolve the same target-local `node_modules` tree.
 DCP output compatibility has no additional package dependencies.
-The three identity, attestation and search packages are also dependency-free.
-All three default to disabled and provide an inert v1 surface. They do not
+The identity, attestation, search and capture packages are also dependency-free.
+All four default to disabled and provide an inert v1 surface. They do not
 resolve credentials, make requests or install anything during setup.
 
 ## Identity and attestation boundaries
@@ -129,6 +130,85 @@ without importing or refactoring the active plugin. This temporary duplication
 ends with approved v1 retirement or a separately approved shared-core extraction
 that preserves both suites. Fixture parity is not provider eligibility, OAuth
 account-safety or live grounded-search qualification.
+
+## Opt-in permission capture
+
+`permission-capture` is an inactive native-v2 replacement, not a repair of the
+active v1 recorder. Offline fixtures exercise native setup, asynchronous event
+delivery, nonempty redacted JSONL and the public controls. They do not establish
+actual OpenCode dispatch, TUI rendering or completion of a permission audit.
+
+The option `enabled: true` registers a live subscription and five tools; it
+does **not** start recording. Only `permission_capture_start` with `confirm:
+"start"` opts its own execution-context session into capture. There is no
+environment-variable autostart, arbitrary session ID or custom file option.
+The default `scope: "shell"` accepts the compatibility alias `"bash"`;
+`scope: "all"` means all actions in this session, not the whole server.
+
+| Control | Inputs and boundary |
+| --- | --- |
+| `permission_capture_start` | `confirm: "start"`, optional `scope`; repeated starts cannot silently change scope or replace a writer |
+| `permission_capture_stop` | `confirm: "stop"`; refuse new records and drain accepted writes |
+| `permission_capture_status` | No arguments; reports only this session's handle, readiness, counters and gaps |
+| `permission_capture_read` | Optional `limit`, default 50 and maximum 500; first bounded records from this instance's current owned file |
+| `permission_capture_clear` | `confirm: "clear permission capture"`; requires stopped and fully drained capture |
+
+Only matching `permission.asked` requests are recorded, using the request ID
+for deduplication. Evaluation, replies and automatic allow/deny decisions are
+not capture records. A pending request does not prove a banner was rendered.
+Other sessions are discarded before prompt fields are inspected. Children
+require their own explicit start. Another client using the same session may
+produce matching requests; this is session scope, not client exclusivity.
+
+There are at most sixteen independent handles per plugin instance. Logs use
+the private `opencode/permission-capture-v2/` state namespace, a random instance
+directory and hashed-session file names. Each file is exclusively created and
+operated through its owned descriptor. Owned POSIX directories/files use 0700/0600;
+Windows ACL isolation is unverified. Same-OS-user isolation is not a security
+boundary. Logs survive unload, but tools never discover, resume, read or clear
+older-instance, v1 or custom logs. Older-log review needs a separate explicit
+file task; no automatic session-history recovery is provided.
+
+Only an absolute `XDG_STATE_HOME` is used; relative values fall back beneath
+`HOME/.local/state`. Symlinks anywhere in the state path are refused, including
+symlinked home or state-directory ancestors. Storage-initialization failure
+leaves the instance unavailable until plugin reload; tools do not repair paths
+or recover old files. A failed start without a file leaves that handle
+unavailable until reload. Errored handles with an existing file may be cleared
+after stopping and draining; successful clear resets their error, but does not
+restore a failed event stream. Reload never recovers previous capture files.
+
+Schema-v2 records contain bounded request/action/resources, optional save/message
+and tool-source identifiers, and only `command`, `description` and `workdir`
+metadata. Whole events, arbitrary metadata and environment snapshots are not
+persisted. Known credential forms are redacted before queueing, disk and output;
+valid stored JSON is filtered and sanitized again during reads. Redaction is
+best effort, not a guarantee that arbitrary secrets are detectable. Truncated
+or omitted fields are not a safe basis for broad permission rules.
+Raw text exceeding 32 KiB UTF-8 is replaced wholesale with an omission marker
+before redaction, with `omitted` and `truncated` flags; smaller sanitized fields
+retain the 8 KiB output bound.
+Response-level `limited`/`truncated` flags describe a shortened record prefix;
+record-level flags describe field data.
+
+Bounds are 128 queued records across handles, 4,096 deduplication IDs and 8 MiB
+per file, 64 KiB per record, 8 KiB per text field, 64 array entries and 2 MiB
+per tool response. Exhaustion or write failure stops new admission and reports
+incomplete/error status while retaining accepted data. Counters distinguish
+observed, filtered, duplicate, written, dropped, malformed, errors and gaps;
+an empty file alone never establishes that no prompts occurred.
+
+Stop, read and disposal use a two-second drain bound. Timeout reports
+stopping/unavailable, not successful drain; restart and clear remain blocked
+while work is pending. Successful clear has no older queued append following
+it. An issued filesystem operation cannot be cancelled or rolled back, and a
+partial write may remain visible. Disposal stops admission, aborts the iterator
+and releases registrations; incomplete cleanup is reported while owned cleanup
+settles. Stream termination disables capture and reports incomplete coverage.
+
+The existing permission-review skill and active policies are not uplifted by
+this package. At a separately approved cutover, disable the old recorder before
+registering the replacement's five identically named controls.
 
 ## Explicit provisioning, not activation
 

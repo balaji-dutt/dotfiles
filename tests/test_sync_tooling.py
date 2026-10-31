@@ -40,6 +40,11 @@ COMPAT_FILES = (
     "compat/websearch-cited/credentials.mjs",
     "compat/websearch-cited/transport.mjs",
     "compat/websearch-cited/example-options.json",
+    "compat/permission-capture/package.json",
+    "compat/permission-capture/server.js",
+    "compat/permission-capture/capture.mjs",
+    "compat/permission-capture/records.mjs",
+    "compat/permission-capture/storage.mjs",
 )
 
 
