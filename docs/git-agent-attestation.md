@@ -305,12 +305,94 @@ with matching issue, branch, worktree and `Refs:`. No new v2 receipt producer is
 registered. Invocation alone, current model selection and newest-file guesses
 do not establish planner contribution.
 
-Source-definition pairs and direct PowerShell rewriting are disabled pending
-origin/capture and execution-contract qualification. Unavailable evidence keeps
-the wrapper's tool-only fallback. Full-history `agent_attribution` is a separate
-blocked tool, not part of this producer. Offline event and Bash observer-wrapper
-tests do not establish actual-host ordering, permission UX, native Windows or
-live-provider qualification. See the [inactive bundle's support boundary](../private_dot_config/opencode/compat/USAGE.md).
+Direct PowerShell rewriting remains disabled pending execution-contract
+qualification. Unavailable handoff evidence keeps the wrapper's tool-only
+fallback. Full-history `agent_attribution` remains a separate blocked tool, and
+workspace ancestry and new v2 receipts remain independently gated. Supported
+source pairs follow the observation-time contract below.
+
+#### V2 point-time source observations
+
+`Source-Definition` + `Source-Digest` identify the verified OpenCode primary
+definition at the **first valid live `session.step.started`** that creates the
+existing `(sessionID, assistantMessageID)` snapshot. The public native
+`ctx.agent.get` result is `{location, data: {id, system}}` for the event's observed
+`agentID`. Ordinary providers and first-party Claude Agent use this same current
+OpenCode primary definition; model identity is not source identity.
+
+The pair does not prove bytes used by an earlier model request or retry, full
+prompt ancestry, a ClaudeCode preset, faithful execution or diff correctness.
+If request A ran before definition B became effective and its step is first
+observed afterward, a verified pair describes B at observation time. There is
+no `session.context` / `session.model.request` correlation, ClaudeCodeAgent
+role-option machinery, history reader or client bridge.
+
+Supported sources are unique global/project Markdown or native
+`agents[id].system` / legacy `agent[id].prompt` file references with supported
+expansion, portable owner paths and verified effective text. Bounded rechecks
+omit detected changes; they are not an atomic transaction or proof against every
+unobservable change. Raw handwritten bytes, including frontmatter and CRLF, are
+hashed exactly. Generated definitions use the owning manifest's exact agent-path
+mapping and canonical `source` / `sourceDigest`, never the rendered-output hash.
+That canonical pair is lineage asserted by the owning manifest. Effective text
+and current loaded/source-state bytes are checked; generated-output digest
+equality and current canonical-source integrity are not independently established.
+Supported source-root links retain owner-path semantics. No universal source
+support is claimed.
+
+Missing, ambiguous, inline, composite or unsupported sources omit both fields
+while keeping independently qualified participation. No secret interpolation is
+performed; unrelated provider/model/plugin placeholders and comments do not
+disable a valid source.
+
+Source-eligible locations remain the configured global/source and active-worktree
+roots. Legacy `mode` declarations and flat `mode` / `modes` Markdown definitions
+are negative-only competitors, not additional source-pair routes. Above-worktree
+ancestors are inspected only for `opencode.json[c]`, `.opencode/opencode.json[c]`
+and matching `.opencode/{agent,agents,mode,modes}` definitions. Relevant declarations
+or named Markdown files cause omission without expanding ancestor file references
+or reading Markdown bodies. Ancestor-only locations cannot supply source owners,
+candidate digests or manifests. Verified aliases of already eligible roots retain
+their existing classification; distinct files with identical text remain competing
+definitions.
+
+The ancestor walk must reach filesystem root within the shared sixteen-level
+budget. Inaccessible, malformed, unsafe, changing or incomplete inspection omits
+the pair. Missing paths and inspected metadata are rechecked before emission;
+unapproved symlink targets are not followed. This is bounded local definition
+provenance, not exhaustive host-origin visibility or a precedence solver. It does
+not enumerate system/MDM, remote/integration, `.claude`, `.agents`, credential
+stores or arbitrary home caches.
+
+The first verified **or unavailable** source result is frozen per assistant
+snapshot. Duplicates and same-ID retries do not relookup or relabel it; a new ID
+may capture a changed definition. Persisted sourced and unsourced records are
+never retro-enriched. Lookup alone does not persist contribution, and cancelled
+or denied provisional calls do not persist source participation.
+
+The caller's bounded result and actual settlement are separate: ownership,
+ledger, resolver and handle-cleanup work remains charged until drained. At most
+128 actual source observations may be outstanding. Drained omissions/errors
+release capacity, permitting new IDs after a transient timeout/drain; old IDs
+remain frozen. Snapshot eviction or identity-forgetting, disposal and stream loss
+can close source admission. Not every timeout permanently disables sources.
+
+Limits are sixteen ancestor/config levels, Markdown depth four, 512 discovery
+entries, 1 MiB per definition/config and 4 MiB per manifest, with growing/special
+files and exhaustion rejected. Capture/handoff has a two-second total bound and
+2,048 assistant/source snapshots; the existing sixteen ancestry hops and eight
+participants / 16 KiB handoff remain. Issued kernel I/O has no hard interruptible
+deadline guarantee. Source bodies are not persisted or logged.
+
+Offline synthetic acceptance fixtures use public setup → `session.step.started` →
+effective registry/source → qualified completion or recognized provisional handoff
+→ unmodified `oc-commit` → actual adjacent source trailers in disposable Git.
+Ordinary, first-party Claude and generated positives plus changes, retry,
+concurrency, lifecycle, resource and configuration cases are fixture evidence,
+not native-host/provider/OAuth qualification. Scripted ancestry I/O answers every
+outside-scratch query synthetically; path traces verify that no ambient private
+configuration, ancestor Markdown bodies or unrelated reference targets are read.
+This package is unregistered, default-disabled and unapplied; active v1 is unchanged.
 
 ### Evidence and limits
 
@@ -323,7 +405,7 @@ names and roles are omitted. Complete identical records are deduplicated, and
 only the first eight distinct records are emitted; overflow produces a partial
 diagnostic.
 
-OpenCode source pairs require an unambiguous explicit `{file:...}` prompt
+Active v1 OpenCode source pairs require an unambiguous explicit `{file:...}` prompt
 reference with exact chezmoi source mapping, or a uniquely named Markdown
 agent in a scanned global or project-local agent directory. Both require
 matching loaded and effective prompt text; Markdown definitions with duplicate
@@ -336,7 +418,7 @@ Generated matches use the manifest's canonical source pair; hand-authored
 definitions hash the unmodified source bytes, including boundary whitespace
 and line endings. LF and CRLF checkouts can therefore have different digests.
 Built-in, inline, historically reconciled, and ambiguous Markdown-agent
-definitions lack source pairs. Claude hooks do not establish the loaded
+definitions lack source pairs. Claude Code hooks do not establish the loaded
 definition path and bytes, so its plugin omits source pairs rather than
 guessing from an agent name. These omissions do not discard verified
 agent/model metadata.

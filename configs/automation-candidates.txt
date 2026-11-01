@@ -289,6 +289,7 @@ private_Documents/development/container-dotfiles/dotfiles/private_dot_config/ope
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/agent-attestation/capture.mjs	script-extension
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/agent-attestation/collector.mjs	script-extension
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/agent-attestation/server.js	script-extension
+private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/agent-attestation/sources.mjs	script-extension
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/agent-identity/server.js	script-extension
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/auth-choice/auth/server.js	script-extension
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/auth-choice/compat.mjs	script-extension
@@ -345,6 +346,7 @@ private_dot_config/opencode/attestation/sources.mjs	script-extension
 private_dot_config/opencode/compat/agent-attestation/capture.mjs	script-extension
 private_dot_config/opencode/compat/agent-attestation/collector.mjs	script-extension
 private_dot_config/opencode/compat/agent-attestation/server.js	script-extension
+private_dot_config/opencode/compat/agent-attestation/sources.mjs	script-extension
 private_dot_config/opencode/compat/agent-identity/server.js	script-extension
 private_dot_config/opencode/compat/auth-choice/auth/server.js	script-extension
 private_dot_config/opencode/compat/auth-choice/compat.mjs	script-extension
@@ -407,12 +409,15 @@ tests/support/fixtures.py	script-extension
 tests/support/github_fixtures.py	script-extension
 tests/support/node-plugin-fixture.mjs	script-extension
 tests/support/notification_platform.py	script-extension
+tests/support/opencode_compat/attestation-provenance.test.mjs	script-extension
+tests/support/opencode_compat/attestation-sources.test.mjs	script-extension
 tests/support/opencode_compat/attestation-v2-fixture.mjs	script-extension
 tests/support/opencode_compat/attestation.test.mjs	script-extension
 tests/support/opencode_compat/filter.test.mjs	script-extension
 tests/support/opencode_compat/identity.test.mjs	script-extension
 tests/support/opencode_compat/packaging.test.mjs	script-extension
 tests/support/opencode_compat/permission-capture.test.mjs	script-extension
+tests/support/opencode_compat/source-ancestry-fixture.mjs	script-extension
 tests/support/opencode_compat/websearch.test.mjs	script-extension
 tests/support/opencode_dcp_runtime/build.mjs	script-extension
 tests/support/opencode_dcp_runtime/driver.mjs	script-extension

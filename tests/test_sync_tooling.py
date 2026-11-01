@@ -34,6 +34,7 @@ COMPAT_FILES = (
     "compat/agent-attestation/server.js",
     "compat/agent-attestation/collector.mjs",
     "compat/agent-attestation/capture.mjs",
+    "compat/agent-attestation/sources.mjs",
     "compat/websearch-cited/package.json",
     "compat/websearch-cited/server.js",
     "compat/websearch-cited/options.mjs",

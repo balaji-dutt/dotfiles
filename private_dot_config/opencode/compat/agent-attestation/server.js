@@ -27,7 +27,6 @@ export default {
       warn('collection-unavailable'); return;
     }
     warn('live-history-only');
-    warn('source-capture-unqualified');
     warn('receipt-production-blocked');
     void (async () => {
       try {

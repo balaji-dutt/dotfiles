@@ -56,11 +56,36 @@ Plan descendants remain eligible without receipts. Unrelated sessions require
 an explicitly selected verified receipt; new v2 receipt production is blocked.
 
 The 2.0.28 public session location cannot verify a workspace ID. Workspace-scoped
-collection and handoff therefore fail closed. Source-definition pairs and
-direct PowerShell rewriting are disabled pending their separate qualification.
-Offline directory-only and disposable Bash-wrapper fixtures do not establish
-actual-host event ordering, permission behavior or workspace readiness. See
+collection and handoff therefore fail closed. Direct PowerShell rewriting remains
+disabled pending separate qualification. Source pairs have the supported
+observation-time restoration below; unsupported source cases still omit both
+fields. Offline directory-only and disposable Bash-wrapper fixtures do not
+establish actual-host event ordering, permission behavior or workspace readiness. See
 [attestation boundaries](../git-agent-attestation.md#inactive-v2-producer).
+
+### Prepared offline: point-time source restoration
+
+**dots-qqca** restores supported `Source-Definition` + `Source-Digest` pairs as
+verified point-time OpenCode primary-definition provenance at the first valid live
+`session.step.started` observation. It does not prove the definition used by an
+earlier request or retry: a request may have used A while its first observed step
+verifies B. Ordinary providers and first-party Claude Agent use the same current
+OpenCode primary-definition lookup, not a complete provider prompt.
+
+Unsupported, ambiguous or competing definitions omit both fields; verified and
+unavailable results freeze per assistant snapshot. Ancestor checks cannot add
+source ownership, and generated pairs retain manifest-asserted lineage rather
+than independent output-integrity proof.
+See the [point-time contract and bounds](../git-agent-attestation.md#v2-point-time-source-observations).
+
+Offline synthetic ordinary, Claude Agent and generated-definition fixtures reach
+actual adjacent trailers through the unmodified commit wrapper in disposable Git.
+They cover source changes, retries, concurrency, resource accounting and lifecycle
+failures, not native-host/provider/OAuth behavior. The package stays unregistered,
+default-disabled and unapplied; active v1 is unchanged. Workspace ancestry,
+PowerShell handoff, new v2 receipts and full-history attribution remain separate
+gated work. This increment does not close prior `dots-u9ak`, `dots-cucg` or
+`dots-4qc` work.
 
 ## Delivered offline: local `websearch_cited`
 
@@ -115,10 +140,12 @@ specific public-inclusion authorization, without MIT relicensing or blanket
 authorization for later snapshots. Integrity and dependency-free inert checks
 pass. The required real-dependency enabled fixture remains unverified after
 dependency preparation was blocked by CC Safety Net #319. The inactive import
-may be committed as a verification-incomplete checkpoint with available checks;
+is committed at the unchanged review-loop checkpoint
+`bccfca43f23b330795b1980b0f91ca602724f917` with available checks;
 that does not waive the enabled test, authorize activation or establish completed
 adoption or global migration readiness. Adopting without the test requires a
-later explicit user decision.
+later explicit user decision. The #319 enabled-test blocker remains unwaived and
+independent of source restoration; no denied preparation retry is authorized.
 
 Clearing remains **best-effort marker clearing, not verified review coverage**.
 The owner's workspace, association, background and manual/external mutation
@@ -141,6 +168,10 @@ by the first-party Claude Agent decision. Ex-machina/auth-choice activation and
 its dependency-upkeep process are no longer planned for v2 cutover. Existing
 inactive auth assets are retained; this does not remove the active v1 bridge or
 authorize a provider/configuration switch.
+
+The first-party Claude choice and the three previously selected retirements
+remain separate future cutover decisions; this integration executes none of them.
+An overall migration guide is still deferred until those workstreams are ready.
 
 Other plugin and repository-specific review-loop work, focused-session
 notifications, v2 configuration, provisioning and platform rollout remain

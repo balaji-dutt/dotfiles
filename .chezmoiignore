@@ -199,6 +199,7 @@ Documents/PowerShell
 !.config/opencode/compat/agent-attestation/server.js
 !.config/opencode/compat/agent-attestation/collector.mjs
 !.config/opencode/compat/agent-attestation/capture.mjs
+!.config/opencode/compat/agent-attestation/sources.mjs
 !.config/opencode/compat/websearch-cited/
 !.config/opencode/compat/websearch-cited/package.json
 !.config/opencode/compat/websearch-cited/server.js

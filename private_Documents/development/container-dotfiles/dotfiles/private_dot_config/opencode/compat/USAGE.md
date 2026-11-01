@@ -54,9 +54,10 @@ Collection requires verified directory and workspace ownership at every parent
 hop. **The inspected 2.0.28 public session location is directory-only, so
 workspace-scoped contexts fail closed for both persistence and handoff.**
 Directory-only fixtures do not qualify workspace-scoped runtime collection.
-Source-definition pairs are disabled until authoritative origin and effective
-text capture/reload checks are qualified. Direct PowerShell rewriting is also
-disabled; unsupported cases retain the wrapper's tool-only fallback.
+Direct PowerShell rewriting remains disabled; unsupported handoffs retain the
+wrapper's tool-only fallback. Supported source observations use the point-time
+contract below; unsupported sources omit both source fields while preserving
+independently qualified participation.
 
 Container materialization admits only the five existing support modules needed
 by this package, not the full v1 attestation tree. Unmanaged target files are
@@ -81,11 +82,20 @@ a completed contribution. Actual wrapper execution establishes participation;
 the hook never waits for its own step's final usage. Offline Bash observer
 wrappers exercise quoting and exit status, not OpenCode permission ordering.
 
-Bounds are two seconds per collection/handoff, sixteen ancestry hops, 128
-in-flight operations and 2,048 snapshots, with the shared eight-participant
-handoff limit. Disposal and elapsed deadlines guard publication. A synchronous
-filesystem syscall is not interruptible, so this is not a hard real-time I/O
-guarantee. Diagnostics contain bounded fixed codes, not raw errors or secrets.
+Bounds are two seconds total per capture/handoff, sixteen ancestry hops, 128
+actual outstanding operations and 2,048 assistant/source snapshots, with the
+shared eight-participant / 16 KiB handoff limit. Disposal and elapsed deadlines
+guard publication. Issued kernel I/O is not guaranteed interruptible, so this
+is not a hard real-time I/O guarantee. Diagnostics contain bounded fixed codes,
+not raw errors or secrets.
+
+### Point-time primary-definition provenance
+
+Source pairs identify the verified OpenCode primary definition at the first live
+`session.step.started` observation; they are not proof of an earlier request or retry.
+Unsupported or ambiguous sources omit both fields without dropping valid
+participation. See “V2 point-time source observations” in the dotfiles repository's
+`docs/git-agent-attestation.md` for supported sources, frozen results, bounds and evidence.
 
 ## Explicit cited-search options
 

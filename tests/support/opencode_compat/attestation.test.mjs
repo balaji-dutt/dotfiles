@@ -56,6 +56,25 @@ test('major plus public capabilities gate setup and partial registrations are re
   assert.equal(released, 1);
 });
 
+test('stream failure or end stops collection and cannot revive source or participation admission', async () => {
+  for (const finish of ['fail', 'finish']) {
+    const f = subscriptionContext();
+    f.ctx.options = { enabled: true, handoffMode: 'command', dialect: 'bash' };
+    const cleanup = await attestation.setup(f.ctx);
+    f.push(started());
+    await new Promise(resolve => setImmediate(resolve));
+    f[finish]();
+    await new Promise(resolve => setImmediate(resolve));
+    f.push(started('root', 'later'));
+    const call = invocation();
+    const command = call.input.command;
+    await f.hooks.get('execute.before')(call);
+    assert.equal(call.input.command, command);
+    await cleanup();
+    assert.equal(f.signal.aborted, true);
+  }
+});
+
 test('fixed diagnostics deduplicate and reject arbitrary private data', () => {
   const logs = [];
   const warn = diagnostics(value => logs.push(value));
@@ -63,6 +82,9 @@ test('fixed diagnostics deduplicate and reject arbitrary private data', () => {
   warn('/private/secret synthetic-token');
   assert.deepEqual(logs, ['[dotfiles-agent-attestation-compat] live-history-only']);
   assert.doesNotThrow(() => diagnostics(() => { throw new Error('sink'); })('collection-unavailable'));
+  for (const code of ['source-unavailable', 'source-capability-unavailable']) warn(code);
+  assert.deepEqual(logs.slice(1), ['[dotfiles-agent-attestation-compat] source-unavailable',
+    '[dotfiles-agent-attestation-compat] source-capability-unavailable']);
 });
 
 test('started alone is invocation-local, exact owning message only; denied or cancelled attempts persist nothing', async t => {
@@ -522,7 +544,7 @@ test('unqualified source mappings, prompt content and historical source pairs ne
   await f.collector.before(call);
   assert.deepEqual(payload(call).participants, [{ tool: 'opencode', agent: 'build', model: 'fixture/model' }]);
   assert.equal(JSON.stringify(payload(call)).includes('prompt'), false);
-  assert.match(blockers.sourceDefinitions, /origin.*capture\/reload/);
+  assert.match(blockers.sourceDefinitions, /first live step observation.*earlier request/);
 });
 
 test('unwritable state and malformed events are fail-open; collector never calls shell hooks or mutates env', async t => {

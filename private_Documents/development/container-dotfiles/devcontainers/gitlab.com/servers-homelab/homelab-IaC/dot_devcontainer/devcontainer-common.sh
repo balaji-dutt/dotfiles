@@ -344,6 +344,7 @@ opencode_managed_path_is_allowed() {
       compat/agent-identity | compat/agent-identity/package.json | compat/agent-identity/server.js | \
       compat/agent-attestation | compat/agent-attestation/package.json | \
       compat/agent-attestation/server.js | compat/agent-attestation/collector.mjs | compat/agent-attestation/capture.mjs | \
+      compat/agent-attestation/sources.mjs | \
       compat/websearch-cited | compat/websearch-cited/package.json | compat/websearch-cited/server.js | \
       compat/websearch-cited/options.mjs | compat/websearch-cited/credentials.mjs | \
       compat/websearch-cited/transport.mjs | compat/websearch-cited/example-options.json | \
