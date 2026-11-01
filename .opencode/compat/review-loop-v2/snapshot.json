@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "package": {
+    "name": "review-loop-v2",
+    "version": "0.1.0"
+  },
+  "source": {
+    "commit": "263c5a1137584b2840be6463c0a1d2012710de28",
+    "packagePath": "plugins/review-loop-v2"
+  },
+  "files": {
+    "README.md": "4baf3d9e8d0229af7ccdd5605fc6c080ec1daecd620cdbedd54aca251ebd509f",
+    "package.json": "fee5cb2583392a3554637f0d6315509acf3a08daf77cddafb146a0cc93ae0752",
+    "pnpm-lock.yaml": "9da8d6941c7a7814cb3adcb0c89695a9898035d302f0480a5348036c02e3dce8",
+    "src/admission.mjs": "08548646afa8d252c998bc759093445026a57714e9b7a802ea5d9bf7d160df21",
+    "src/coordinator.mjs": "267deb6cf52db2960323073aafeddcd1dc2bc60cfae956af5d3851a225151d5f",
+    "src/gate.mjs": "c3a1b67be5722c1483b464b16afb46cf4a30b738f893bf67ab058c3112344a7b",
+    "src/git.mjs": "38c20e0bc11eed9e5efb903aa806dd5d4c0b47526e776222f785d125fb819e5d",
+    "src/grammar.mjs": "82132a6ab0f7a38c832d37b9a7b36df49cf3dd00fad29e55a09972eec2b00c39",
+    "src/index.mjs": "8b7a34a1c492737381bb6c325dbbb412d67d71efce0b22fd7c6961b6b99e39d1",
+    "src/observe.mjs": "6cfecf3acc9cff7093386a3290c58991259f2647599bd621e71eb8f3d9b385d9",
+    "src/ownership.mjs": "5eaaa670baf6d2f8b888e3ecc9ff86775df35b658d3ac8f53c9695784135d208",
+    "src/policy.mjs": "bc666deb4cc6885b2e23f1212151ca6d44e6fa3459b57658f17a57110a3f8a2c",
+    "src/state.mjs": "64d0a290dba69912ab321baa2b8f8178936716028b4a0c7c7dcafc8a31a6fab2",
+    "src/store.mjs": "9a045caae0b692cad6d94bc8a00e00b144e353470b4fabe0a54b0332388bf3d2"
+  },
+  "digest": "646f8fc6d39941f1768733bd6c731ecad3898f2062d6ef102bad30d88332ce2e"
+}

@@ -28,6 +28,16 @@ The policy is data-driven: `exemptPaths` in
 `.opencode/opencode-tooling.config.jsonc` is the single source of truth,
 read by both the OpenCode plugins and the Claude Code hooks.
 
+## Inactive native-v2 consumer
+
+The pinned snapshot under `.opencode/compat/review-loop-v2` is outside
+autodiscovery, excluded from chezmoi deployment and not activated. Its
+[consumer adoption record](../automation/opencode-v2-review-loop-adoption.md)
+documents the exact source pin, public-inclusion authorization, verification
+and remaining blockers. It provides best-effort marker clearing, not verified
+review coverage. All active v1 instructions below remain authoritative until
+a separately approved cutover.
+
 ## OpenCode Bash gate flow
 
 `.opencode/plugins/review-loop-marker.js` records Git dirty/untracked paths

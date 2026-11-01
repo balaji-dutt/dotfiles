@@ -544,6 +544,19 @@
       "requires": ["node"]
     },
     {
+      "id": "repo-opencode-review-v2-integrity",
+      "suites": ["fast", "integration", "provenance"],
+      "argv": ["{python}", "-m", "unittest", "tests.test_review_loop_v2_consumer.ReviewLoopV2IntegrityTests"],
+      "covers": ["tests/test_review_loop_v2_consumer.py"]
+    },
+    {
+      "id": "repo-opencode-review-v2-native",
+      "suites": ["fast", "integration"],
+      "argv": ["{python}", "-m", "unittest", "tests.test_review_loop_v2_consumer.ReviewLoopV2NativeConsumerTests"],
+      "covers": ["tests/test_review_loop_v2_consumer.py"],
+      "requires": ["node"]
+    },
+    {
       "id": "repo-ops",
       "suites": ["fast", "integration"],
       "argv": ["{python}", "-m", "unittest", "-v", "tests.test_repo_ops"],

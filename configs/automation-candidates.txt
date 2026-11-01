@@ -63,6 +63,17 @@
 .envrc	known-automation-file,shebang
 .github/workflows/platform-fast.yml	known-automation-file
 .gitlab-ci.yml	known-automation-file
+.opencode/compat/review-loop-v2/src/admission.mjs	script-extension
+.opencode/compat/review-loop-v2/src/coordinator.mjs	script-extension
+.opencode/compat/review-loop-v2/src/gate.mjs	script-extension
+.opencode/compat/review-loop-v2/src/git.mjs	script-extension
+.opencode/compat/review-loop-v2/src/grammar.mjs	script-extension
+.opencode/compat/review-loop-v2/src/index.mjs	script-extension
+.opencode/compat/review-loop-v2/src/observe.mjs	script-extension
+.opencode/compat/review-loop-v2/src/ownership.mjs	script-extension
+.opencode/compat/review-loop-v2/src/policy.mjs	script-extension
+.opencode/compat/review-loop-v2/src/state.mjs	script-extension
+.opencode/compat/review-loop-v2/src/store.mjs	script-extension
 .opencode/plugins/editor-markdownlint-suppress.js	script-extension
 .opencode/plugins/event-tap.js	script-extension
 .opencode/plugins/review-loop-enforcer.js	script-extension
@@ -425,6 +436,7 @@ tests/support/test_agent_attestation.mjs	script-extension
 tests/support/test_managed_ai_adapters.mjs	script-extension
 tests/support/test_repo_opencode_editor_plugins.mjs	script-extension
 tests/support/test_repo_opencode_review_plugins.mjs	script-extension
+tests/support/test_review_loop_v2_consumer.mjs	script-extension
 tests/test_agent_attestation.py	script-extension
 tests/test_agent_wt_merge.py	script-extension
 tests/test_ai_tooling_drift.py	script-extension
@@ -496,6 +508,7 @@ tests/test_repo_opencode_plugins.py	script-extension
 tests/test_repo_ops.py	script-extension
 tests/test_resolve_python3.py	script-extension
 tests/test_retire_legacy_cbm_mise.py	script-extension
+tests/test_review_loop_v2_consumer.py	script-extension
 tests/test_shell_lifecycle.py	script-extension
 tests/test_shell_startup.py	script-extension
 tests/test_sync_browser_policies.py	script-extension

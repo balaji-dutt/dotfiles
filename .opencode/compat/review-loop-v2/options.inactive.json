@@ -1,0 +1,11 @@
+{
+  "source": "./.opencode/compat/review-loop-v2",
+  "options": {
+    "enabled": false,
+    "policyPath": ".opencode/opencode-tooling.config.jsonc",
+    "capabilities": {
+      "shellObservation": true,
+      "bareMarkerCompatibility": true
+    }
+  }
+}

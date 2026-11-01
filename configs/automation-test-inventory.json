@@ -1094,6 +1094,19 @@
       "rationale": "Registered offline suites cover notifications, devcontainer launch actions and the workspace picker, commit and editor wrappers, WSL browser launch forwarding, host Plannotator profiles, NFS path and lock safety, VNC preference/process transitions, Kanban pin check/write and release checksum fallback in a disposable repo with fake curl, and Promptfoo runtime dispatch and failure paths in synthetic homes. Devcontainer rebuild fixtures cover success-only VS Code guidance, stdout and failure-status preservation, preflight refusals, process-group interruption, and nonfatal advisory-write failure; they do not exercise the VS Code UI. Maintenance tests use fake system commands and bounded fixture state. Native macOS side effects remain syntax-only rather than platform-smoked, so this broad row stays partial."
     },
     {
+      "id": "vendored-review-loop-v2",
+      "classification": "vendored-upstream",
+      "paths": [".opencode/compat/review-loop-v2/src/*.mjs"],
+      "owner": {"kind": "upstream", "name": "agentic-tooling review-loop-v2 canonical source", "source": "agentic-tooling/plugins/review-loop-v2 at 263c5a1137584b2840be6463c0a1d2012710de28"},
+      "languages": ["javascript"],
+      "platforms": ["devcontainer", "linux", "macos", "windows", "wsl2"],
+      "risk": "medium",
+      "side_effects": ["filesystem", "process"],
+      "test_layers": ["provenance"],
+      "coverage": {"suite_id": "repo-opencode-review-v2-integrity", "status": "covered", "work_item": "dots-djhe", "test_paths": ["tests/test_review_loop_v2_consumer.py"], "behavior_requirements": []},
+      "rationale": "The unmodified canonical snapshot is checked against its exact export allowlist, source commit, raw file hashes and independently pinned aggregate digest. Upstream names source authority, not a third-party ownership or MIT license claim. The user authorized public inclusion of this exact snapshot only. This provenance row does not claim enabled consumer wiring, live OpenCode behavior or a completed global upgrade; the separately registered synthetic consumer fixture reports its own execution or explicit skip."
+    },
+    {
       "id": "vendored-upstream",
       "classification": "vendored-upstream",
       "paths": [

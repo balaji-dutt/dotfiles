@@ -100,6 +100,32 @@ exclusivity. Current-instance tools cannot review old or custom logs. The
 [capture usage contract](../../private_dot_config/opencode/compat/USAGE.md#opt-in-permission-capture)
 documents controls, redaction limits and the separate activation decision.
 
+## Imported, verification incomplete: repository review-loop v2
+
+**dots-djhe** imports the immutable agentic-tooling snapshot at
+`263c5a1137584b2840be6463c0a1d2012710de28` into the repo-only
+`.opencode/compat/review-loop-v2`. This is separate from the managed global
+compatibility bundle: it has no container mirror or active registration.
+Consumer options remain disabled, with dotfiles shell observation and
+bare-marker compatibility explicitly selected. Existing v1 review-loop
+plugins, configuration, policy and tests are unchanged.
+
+The [adoption record](opencode-v2-review-loop-adoption.md) documents the user's
+specific public-inclusion authorization, without MIT relicensing or blanket
+authorization for later snapshots. Integrity and dependency-free inert checks
+pass. The required real-dependency enabled fixture remains unverified after
+dependency preparation was blocked by CC Safety Net #319. The inactive import
+may be committed as a verification-incomplete checkpoint with available checks;
+that does not waive the enabled test, authorize activation or establish completed
+adoption or global migration readiness. Adopting without the test requires a
+later explicit user decision.
+
+Clearing remains **best-effort marker clearing, not verified review coverage**.
+The owner's workspace, association, background and manual/external mutation
+limits remain; unsupported required routes are rollout blockers. Homelab
+adoption and agent/permission uplift are separate tasks. No version bump,
+activation or removal of the active v1 loop is authorized here.
+
 ## Parked work and remaining decisions
 
 The private DCP permission/cancellation experiments remain preserved reference
@@ -110,10 +136,11 @@ testing foundations and the earlier blocked baseline remain intact. The
 [testing runbook](opencode-plugin-testing.md) describes that retained baseline,
 not full migration readiness.
 
-Lockfile upkeep is tracked by **dots-swro: Define compatibility auth lockfile
-upkeep**. It will decide canonical ownership, mirror updates, cadence or
-automation, review checks and rollback. There is one logical canonical lock and
-an identical generated container copy, not two independently maintained graphs.
+**dots-swro: Define compatibility auth lockfile upkeep** is closed as superseded
+by the first-party Claude Agent decision. Ex-machina/auth-choice activation and
+its dependency-upkeep process are no longer planned for v2 cutover. Existing
+inactive auth assets are retained; this does not remove the active v1 bridge or
+authorize a provider/configuration switch.
 
 Other plugin and repository-specific review-loop work, focused-session
 notifications, v2 configuration, provisioning and platform rollout remain

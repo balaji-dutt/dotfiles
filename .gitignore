@@ -43,3 +43,6 @@ worktrees/**
 *.gate.lock*
 private_dot_config/opencode/compat/**/node_modules/
 private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/compat/**/node_modules/
+.opencode/compat/review-loop-v2/node_modules/
+.opencode/compat/review-loop-v2/.runtime/
+.opencode/compat/review-loop-v2/.snapshot.lock/
