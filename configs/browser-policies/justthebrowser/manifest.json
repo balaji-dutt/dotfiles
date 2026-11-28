@@ -4,7 +4,7 @@
   "name": "justthebrowser",
   "upstream": {
     "repo": "corbindavenport/just-the-browser",
-    "version": "v1.10.1"
+    "version": "v1.11"
   },
   "scope": {
     "browsers": ["chrome", "firefox"],
@@ -15,7 +15,7 @@
     {
       "path": "chrome/install.reg",
       "source_path": "chrome/install.reg",
-      "sha256": "e8e1f4837adc92f38f79d4bb077cd071563892723b6628a33ec1a9f4b9cfae41"
+      "sha256": "d25b3106b0fd53fe9e674bcadba61c9a4fed6dd5654bba58477a62a03546d720"
     },
     {
       "path": "chrome/uninstall.reg",
@@ -25,7 +25,7 @@
     {
       "path": "chrome/chrome.mobileconfig",
       "source_path": "chrome/chrome.mobileconfig",
-      "sha256": "0533611701a4aee53004ea96351c11c31419f4d8fc79fb9201d3f03f461fdf0a"
+      "sha256": "2b53b649fdadf7d115ab21a92cd47e38de2ff509e8911a5905809af4fca18076"
     },
     {
       "path": "firefox/install.reg",
