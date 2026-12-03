@@ -245,7 +245,7 @@ class CopyTests(TempCase):
         REHEARSAL.copy_beads(beads, target)
 
         copied = sorted(
-            str(path.relative_to(target)) for path in target.rglob("*") if path.is_file()
+            path.relative_to(target).as_posix() for path in target.rglob("*") if path.is_file()
         )
         self.assertEqual(
             copied,
