@@ -34,6 +34,8 @@ PATH_SHIM_INTERCEPTS = unittest.skipIf(
 # the worktree directory; see docs/agents/worktree-merge-helper.md.
 EXPECTED_UNMANAGED_CLEANUP = "defer" if os.name == "nt" else "suggest"
 EXPECTED_UNMANAGED_MANAGER = "user" if os.name == "nt" else "git"
+OPENCODE_WRAPPER = "oc-commit.ps1" if os.name == "nt" else "oc-commit"
+EXPECTED_MISSING_WRAPPER = "no PowerShell commit wrapper" if os.name == "nt" else "no commit wrapper"
 OPENCODE_BOT = "Co-authored-by: opencode-agent[bot] <opencode-agent[bot]@users.noreply.github.com>"
 
 
@@ -282,11 +284,14 @@ Commands:
         fixture = self.fixture(ci_gated=False)
         fixture.commit_main("main-only", "main\n", "local main")
         before = fixture.output(fixture.main, "rev-parse", "HEAD")
-        fixture.env["PATH"] = os.pathsep.join((str(fixture.fake_bin), "/usr/bin", "/bin"))
-        (fixture.fake_bin / "oc-commit").unlink()
+        (fixture.fake_bin / OPENCODE_WRAPPER).unlink()
+        fixture.env["PATH"] = os.pathsep.join(
+            entry for entry in fixture.env["PATH"].split(os.pathsep)
+            if entry and not (Path(entry) / OPENCODE_WRAPPER).exists()
+        )
         result = fixture.run_helper(fixture.main_helper, fixture.feature, "no-ff", "--actor", "opencode", "-m", "land")
         self.assertEqual(result.returncode, 2)
-        self.assertIn("no commit wrapper", result.stderr)
+        self.assertIn(EXPECTED_MISSING_WRAPPER, result.stderr)
         self.assertEqual(fixture.output(fixture.main, "rev-parse", "HEAD"), before)
 
     def test_local_mode_retains_published_feature_and_closes_only_matching_beads(self) -> None:

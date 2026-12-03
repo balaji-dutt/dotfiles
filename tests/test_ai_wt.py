@@ -378,6 +378,16 @@ class OpenCodeProfileCommandTests(unittest.TestCase):
 
 
 class OpenCodeProfileEnvironmentTests(unittest.TestCase):
+    @contextlib.contextmanager
+    def pinned_home(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            pin = home / ".config/dotfiles/versions/plannotator"
+            pin.parent.mkdir(parents=True)
+            pin.write_text("0.27.22\n", encoding="utf-8")
+            with mock.patch.object(ai_wt.Path, "home", return_value=home):
+                yield home
+
     def test_host_and_devcontainer_defaults_and_overrides(self) -> None:
         defaults = {
             "DEFAULT_HOST_BUILD_PORTS": "host-build",
@@ -405,6 +415,7 @@ class OpenCodeProfileEnvironmentTests(unittest.TestCase):
             "PLANNOTATOR_PORTS_CUSTOM": "9004-9009",
         }
         with (
+            self.pinned_home(),
             mock.patch.object(ai_wt, "git_process_environment", return_value=inherited.copy()),
             mock.patch.dict(ai_wt.os.environ, inherited, clear=True),
         ):
@@ -423,6 +434,7 @@ class OpenCodeProfileEnvironmentTests(unittest.TestCase):
             "PLANNOTATOR_PORTS_BUILD": "8993-8998",
         }
         with (
+            self.pinned_home(),
             mock.patch.object(ai_wt, "git_process_environment", return_value=None),
             mock.patch.dict(ai_wt.os.environ, inherited, clear=True),
         ):
@@ -506,10 +518,9 @@ class OpenCodeProfileResumeTests(unittest.TestCase):
 
     def test_rebuilt_resume_uses_stored_profile(self) -> None:
         config = make_config(opencode_command=None, opencode_profile="build")
-        with mock.patch.object(
-            ai_wt,
-            "command_path",
-            side_effect=lambda name: f"/usr/bin/{name}",
+        with (
+            mock.patch.object(ai_wt, "IS_WINDOWS", False),
+            mock.patch.object(ai_wt, "command_path", side_effect=lambda name: f"/usr/bin/{name}"),
         ):
             command, _ = ai_wt.build_resume_tool_command(
                 config,
@@ -1145,6 +1156,7 @@ class WindowsLauncherTests(unittest.TestCase):
                 "        'git_status_stderr': git_status.stderr,\n"
                 "        'plannotator_port': os.environ.get('PLANNOTATOR_PORT'),\n"
                 "        'plannotator_pool': os.environ.get('OPENCODE_PLANNOTATOR_POOL'),\n"
+                "        'plannotator_pin': os.environ.get('PLANNOTATOR_PIN_VERSION'),\n"
                 "        'system_prompt_path': os.environ.get('ANTHROPIC_SYSTEM_PROMPT_PATH'),\n"
                 "        'disable_claude_prompt': os.environ.get('OPENCODE_DISABLE_CLAUDE_CODE_PROMPT'),\n"
                 "        'disable_claude_skills': os.environ.get('OPENCODE_DISABLE_CLAUDE_CODE_SKILLS'),\n"
@@ -1170,7 +1182,14 @@ class WindowsLauncherTests(unittest.TestCase):
             self.run_git(repo, "add", "README.md", long_relative_path.as_posix())
             self.run_git(repo, "commit", "-m", "Initial")
 
+            home = root / "home"
+            pin = home / ".config/dotfiles/versions/plannotator"
+            pin.parent.mkdir(parents=True)
+            pin.write_text("0.27.22\n", encoding="utf-8")
+
             env = os.environ.copy()
+            env["HOME"] = str(home)
+            env["USERPROFILE"] = str(home)
             env["PATH"] = self.isolated_path()
             env["AI_WT_PROMPT_BACKEND"] = "plain"
             env["AI_WT_TEST_OUTPUT"] = str(output)
@@ -1217,6 +1236,7 @@ class WindowsLauncherTests(unittest.TestCase):
             self.assertEqual(launched["git_status_stdout"], "")
             self.assertEqual(launched["plannotator_port"], "8993-8998")
             self.assertEqual(launched["plannotator_pool"], "build")
+            self.assertEqual(launched["plannotator_pin"], "0.27.22")
             self.assertEqual(launched["system_prompt_path"].lower(), "nul")
             self.assertEqual(launched["disable_claude_prompt"], "1")
             self.assertEqual(launched["disable_claude_skills"], "1")
