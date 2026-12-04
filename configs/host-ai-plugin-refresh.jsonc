@@ -59,7 +59,7 @@
       },
       {
         "package": "opencode-claude-bridge",
-        "version": "1.11.1" // renovate: datasource=npm depName=opencode-claude-bridge
+        "version": "1.11.5" // renovate: datasource=npm depName=opencode-claude-bridge
       },
       {
         "package": "@slkiser/opencode-quota",
