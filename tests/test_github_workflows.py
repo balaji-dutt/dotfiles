@@ -51,9 +51,8 @@ class PlatformFastWorkflowTests(unittest.TestCase):
             self.assertIn(runner, self.text)
         self.assertIn("timeout-minutes: 15", self.text)
 
-    def test_only_windows_is_advisory(self) -> None:
-        self.assertEqual(self.text.count("continue-on-error:"), 1)
-        self.assertIn("continue-on-error: ${{ matrix.os == 'windows-latest' }}", self.text)
+    def test_no_runner_is_advisory(self) -> None:
+        self.assertNotIn("continue-on-error", self.text)
 
     def test_autocrlf_is_disabled_before_checkout_on_windows(self) -> None:
         autocrlf = self.index_of("git config --global core.autocrlf false")
