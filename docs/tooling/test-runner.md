@@ -47,8 +47,8 @@ Without the option, `fast` uses the host's CPU count, capped at 4, and every
 other suite, `all` included, uses 1. With `N` at 1, steps run one at a time in
 registry order; pass `--jobs 1` to get that for `fast`, for example to
 reproduce a failure without other steps loading the host. Only `fast` has been
-compared case by case at 1 and 4 jobs, on macOS and WSL2. The other suites have
-not, which is why they keep 1.
+compared case by case at 1 and 4 jobs, on macOS, WSL2, and native Windows. The
+other suites have not, which is why they keep 1.
 
 With `N` above 1, steps marked `serial` in the registry run first, each one
 alone, and the remaining steps then run up to `N` at a time in registry order.

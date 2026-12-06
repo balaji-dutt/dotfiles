@@ -261,6 +261,18 @@ timing margin was widened and no assertion changed. On that evidence `fast`
 now defaults to the CPU count capped at 4. The other suites keep one job
 because they have no such comparison, and native Windows has none either.
 
+Current status (2026-12-06): native Windows now has the same comparison. At
+`c145e240`, on a 32-CPU Windows 11 host with CPython 3.15.2, three
+`fast --case-report` runs at `--jobs 1` and three at `--jobs 4` went through
+`assets/run-tests.ps1` on a clean tree. All six reports matched by step status,
+step outcome, and every case ID with its outcome: 37 steps passed and 10
+skipped because they require another platform, across 861 cases (704 passed,
+157 skipped). Wall times were 457,
+458, and 460 seconds at one job and 193, 178, and 174 seconds at four (medians
+458 and 178). No step was marked `serial`, no timing margin was widened, and no
+assertion changed. The Windows default therefore stays at the CPU count capped
+at 4.
+
 Platform routing also has concrete mismatches: WSL-gated
 `WindowsShellSmokeTests` in `tests/test_windows_shell.py:87` is selected through
 Windows-only registry steps, making that WSL smoke unreachable **via the

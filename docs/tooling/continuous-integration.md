@@ -316,7 +316,9 @@ does not establish hosted performance. The hard job timeout remains 10 minutes.
 platform's `--report-file` JSON as an artifact for seven days. No lane passes
 `--jobs`, so each runs `fast` at the runner's default job count. On
 `windows-latest` that is the only automated run of concurrent steps on native
-Windows; no local Windows checkout has verified it. The workflow exists to
+Windows. A local native Windows checkout verified them once, on 2026-12-06 at
+`c145e240`: three `fast` runs at one job and three at four had the same step
+results and the same 861 case outcomes. The workflow exists to
 answer a question GitLab Free cannot: what the `fast` suite does on hosted
 macOS and Windows. The answer feeds the decision on whether to make GitHub the
 canonical forge; it is not a merge gate.
