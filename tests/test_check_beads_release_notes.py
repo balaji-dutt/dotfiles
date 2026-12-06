@@ -896,6 +896,7 @@ class BeadsRenovatePolicyTests(unittest.TestCase):
         self.assertIn('"groupName": "beads clients"', rule)
         self.assertIn('"groupSlug": "clients"', rule)
         self.assertIn('"additionalBranchPrefix": "beads-core-"', rule)
+        self.assertIn('"rebaseWhen": "behind-base-branch"', rule)
         self.assertIn('"platformAutomerge": false', rule)
         self.assertIn(
             '"allowedVersions": "!/^(1\\\\.0\\\\.5|1\\\\.2\\\\.0|1\\\\.2\\\\.1|1\\\\.3\\\\.0)$/"',
@@ -945,6 +946,7 @@ class BeadsRenovatePolicyTests(unittest.TestCase):
                 "groupName": "beads dolt engine",
                 "groupSlug": "dolt-engine",
                 "additionalBranchPrefix": "beads-core-",
+                "rebaseWhen": "behind-base-branch",
                 "prBodyNotes": rules[-1]["prBodyNotes"],
                 "automerge": False,
                 "platformAutomerge": False,

@@ -258,6 +258,15 @@ verify the effective setting with `bd metrics status`; it must report `OFF`.
 - Both rules add a note to the merge request description with the
   **Upgrade rehearsal** command for that branch, and the guard prints the same
   command at the end of its CI log.
+- Both rules set `rebaseWhen: "behind-base-branch"`. The guard reads the Beads
+  pin from the merge request's branch, so a Dolt branch based on a `main` from
+  before a Beads bump still carries the old pin and fails on releases `main`
+  has already adopted. Renovate rebases these branches on each run where
+  `main` has moved; it does not run between schedules, so after merging one of
+  two open merge requests, run Renovate again before reading the other's
+  `beads-release-notes` result. On any run the branch can also move to a
+  newer release that has passed the 14-day quarantine. Rerun the rehearsal
+  when the proposed version changes.
 - Dolt has its own rule, placed before the Beads rule. It groups the
   `.chezmoidata.yaml` `dolt_version` pin with the homelab-IaC devcontainer
   `DOLT_VERSION` pin as "beads dolt engine", waits 14 days, never automerges,
