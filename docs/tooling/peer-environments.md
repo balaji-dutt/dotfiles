@@ -35,9 +35,10 @@ key grants is stated plainly here:
   A client holding that key gets no shell, no pty, and no agent or port
   forwarding; it can only send the requests listed under [Protocol](#protocol).
 - `serve` accepts two entrypoints only: `./assets/cz-audit.sh check <path>`
-  and `./assets/run-tests.sh <suite> [--require-capabilities]`, with the
-  snapshot worktree as the working directory. The protocol has no verb for an
-  arbitrary command.
+  and `./assets/run-tests.sh <suite> [--require-capabilities]
+  [--step ID]... [--jobs N]`, with the snapshot worktree as the working
+  directory. Step IDs must match the registry's ID pattern and `N` must be
+  1 to 16. The protocol has no verb for an arbitrary command.
 - `serve` never sources a login shell. The child environment is built from an
   allowlist: `PATH` (sshd's PATH plus `/opt/homebrew/bin`, `/usr/local/bin`,
   `~/.local/bin`, and the mise shims directory when they exist), `HOME`,
@@ -324,7 +325,7 @@ Run everything from inside the checkout.
 | :--- | :--- | :--- |
 | `./assets/peer-env probe [--json] [--fresh] [--ttl S] [--connect-timeout S] [--no-agent-repair]` | Perform local relay preflight, then probe every other-platform peer concurrently. | 0 when a peer is usable (reachable, and restricted unless `allow_unrestricted`), 3 when none is, 2 on a config error |
 | `./assets/peer-env audit all <path>... [--timeout S] [--keep-worktree\|--rm] [--tracked-only] [--fresh] [--ttl S] [--no-agent-repair]` | Snapshot, publish, run all path audits within one budget, archive diagnostics, then remove the owned worktree/ref. | the first non-zero check exit, 1 for an `ERROR:` line or cleanup failure after success, or 124 on deadline exhaustion |
-| `./assets/peer-env test all [suite] [--require-capabilities] [--timeout S] [--keep-worktree\|--rm] [--tracked-only] [--fresh] [--ttl S] [--no-agent-repair]` | Same lifecycle with `./assets/run-tests.sh <suite>`; `suite` defaults to `fast`. | the runner's exit code, 1 for cleanup failure after success, or 124 on deadline exhaustion |
+| `./assets/peer-env test all [suite] [--require-capabilities] [--step ID]... [--jobs N] [--timeout S] [--keep-worktree\|--rm] [--tracked-only] [--fresh] [--ttl S] [--no-agent-repair]` | Same lifecycle with `./assets/run-tests.sh <suite>`; `suite` defaults to `fast`. `--step` and `--jobs` are forwarded to the runner; a peer whose server does not advertise `test-selection-v1` is skipped with a `report "..."` line. | the runner's exit code, 1 for cleanup failure after success, or 124 on deadline exhaustion |
 | `./assets/peer-env clean all [--timeout S] [--fresh] [--ttl S]` | Remove proven owned, quiescent helper worktrees and namespace refs under per-slug locks; delete the local probe cache. | 0, or 1 when a peer's clean failed or was busy (peer `serve clean` returns 75 for busy slugs, 1 for a mixture of refused and busy slugs) |
 | `./assets/peer-env config [--json]` | Show the resolved configuration and which entry is "self". | 0, or 2 with the validation error |
 
@@ -467,7 +468,7 @@ the `git-receive-pack` form git emits) is refused.
 | `run <slug> <sha> <timeout> cleanup\|keep audit\|test ...` | Hold the slug lock across preparation, one bounded execution, diagnostics, and cleanup or explicit retention. |
 | `prepare <slug> <sha>` | Under a per-slug lock, create or re-check-out `<worktree parent>/peer-env-<slug>` at `<sha>`, which must equal `refs/peer-env/<slug>`. |
 | `exec <slug> audit <path>...` | Validate each path (relative, normalised, present in the snapshot) and run `./assets/cz-audit.sh check` for each. |
-| `exec <slug> test <suite> [--require-capabilities]` | Run `./assets/run-tests.sh` for a known suite. |
+| `exec <slug> test <suite> [--require-capabilities] [--step ID]... [--jobs N]` | Run `./assets/run-tests.sh` for a known suite. Any other argument is refused. |
 | `remove <slug> [expected-sha]` | Remove a proven owned worktree/ref after verifying shutdown and expected SHA; the single-argument legacy form remains available. |
 | `clean` | Lock and verify each canonical helper worktree/ref; skip busy slugs and refuse unverified child shutdown. No global prune or ordinary branch deletion. |
 
@@ -480,10 +481,14 @@ The peer runs the copy of `serve` in its `main` checkout, so a protocol change
 must land on `main` and be pulled on the peer before a feature branch can rely
 on it. Protocol `peer-env/1` remains, with `run-lifecycle-v1` advertised by
 new servers. New clients require that capability before publishing and never
-fall back to the non-atomic lifecycle. New servers retain legacy
-`prepare`/`exec`/`remove` verbs for older clients. The probe surfaces skew as
-`serve-missing` or `protocol-mismatch`; uploading a snapshot cannot upgrade the
-installed server. Deployment is a separate owner-authorized operation.
+fall back to the non-atomic lifecycle. Servers that accept `--step` and
+`--jobs` also advertise `test-selection-v1`; the client checks for it only
+when one of those options is given, so a plain `test` still runs on an
+older server. Probe results are cached, so pass `--fresh` after a peer
+pulls. New servers retain legacy `prepare`/`exec`/`remove` verbs for older
+clients. The probe surfaces skew as `serve-missing` or `protocol-mismatch`;
+uploading a snapshot cannot upgrade the installed server. Deployment is a
+separate owner-authorized operation.
 
 ## Agent policy
 
@@ -621,8 +626,8 @@ forced-command session on OpenSSH for Windows 9.5p2.
   config error.
 - **Entrypoints.** `serve` runs
   `pwsh -NoProfile -NonInteractive -File .\assets\cz-audit.ps1 check <path>`
-  and `.\assets\run-tests.ps1 <suite> [--require-capabilities]` with the
-  snapshot worktree as the working directory.
+  and `.\assets\run-tests.ps1 <suite> [--require-capabilities] [--step ID]...
+  [--jobs N]` with the snapshot worktree as the working directory.
 - **Environment.** `PATH` is built from known folders and never copies the
   session's: Git for Windows (`cmd`, then `bin`), PowerShell 7, `System32`
   and the Windows folder, the running Python's folder, `nodejs`,

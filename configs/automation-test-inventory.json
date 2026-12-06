@@ -1029,6 +1029,12 @@
             "status": "covered"
           },
           {
+            "id": "safety-test-arguments-validated",
+            "kind": "safety",
+            "description": "Accept only --require-capabilities, registry-pattern --step IDs, and --jobs from 1 to 16 as serve test arguments, rebuild the runner argv from the validated values, and skip a peer that lacks test-selection-v1 before publishing when selection is requested.",
+            "status": "covered"
+          },
+          {
             "id": "safety-windows-peer-restricted-only",
             "kind": "safety",
             "description": "Refuse allow_unrestricted on a Windows peer entry and the retired via key in the client config, so a Windows peer is used only through its forced command.",
@@ -1215,6 +1221,7 @@
           {"id": "success-case-report-adapter", "kind": "success", "description": "Match python -m unittest exit codes in the case-report adapter, record per-case outcomes and subtests in report v2, and leave report v1 unchanged.", "status": "covered"},
           {"id": "success-posix-beads-shim-isolation", "kind": "success", "description": "Resolve the selected POSIX mise bd shim before HOME and XDG isolation and execute Beads-specific commands through the explicit handoff while preserving native Windows discovery behavior.", "status": "covered"},
           {"id": "success-posix-node-shim-isolation", "kind": "success", "description": "Resolve selected POSIX mise Node and jq shims before replacing HOME and all four XDG roots, expose only the installed tool executables behind the command guards, and preserve runtime selection through capability probes, direct imports, and nested fixtures without passing host mise state to children. Native Windows selection is unchanged.", "status": "covered"},
+          {"id": "success-step-filter-partial-run", "kind": "success", "description": "Run only the steps named by --step within the selected suite in registry order, reject unknown or out-of-suite IDs with exit 2, and mark the run partial in the summary line and reports.", "status": "covered"},
           {"id": "success-suite-and-capability-selection", "kind": "success", "description": "Select suites deterministically, skip missing capabilities locally, fail them under --require-capabilities or --require-capability, reject unknown required capabilities with exit 2, keep platform mismatches as skips, and never let a guard shim satisfy bd.", "status": "covered"},
           {"id": "success-test-selection-completeness", "kind": "success", "description": "Account for every concrete unittest class once per platform or as a reviewed exception, and reject class definitions the selection check cannot resolve.", "status": "covered"},
           {"id": "success-wrapper-delegation", "kind": "success", "description": "Pass arguments and exit status from run-tests.sh and run-tests.ps1 through to run-tests.py.", "status": "covered"}

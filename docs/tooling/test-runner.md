@@ -57,6 +57,19 @@ whole when the step finishes, so `RUN` and `PASS`/`FAIL` lines for different
 steps can interleave and steps can finish out of registry order. Reports list
 steps in registry order regardless.
 
+Repeat `--step ID` to run only those steps of the chosen suite, in registry
+order. An ID the registry lacks, or one the suite does not select, is a
+configuration error. Use this to rerun what failed while fixing it, then run
+the whole suite once before committing:
+
+```sh
+./assets/run-tests.sh fast --step repo-ops --step test-runner
+```
+
+A filtered run is partial. Its summary line ends with `partial=K/N`, the
+selected step count out of the suite's, and its report carries a sorted
+`step_filter` list. An unfiltered report has no `step_filter` key.
+
 Use `--list` to validate and print the selected steps without executing them:
 
 ```sh
@@ -120,8 +133,9 @@ The report becomes `schema_version` 2. It keeps every version 1 field and adds:
   runner killed outright (`SIGKILL`, power loss) cannot write that final
   report, so a file still at `running` means the run ended without a summary.
 - `context`: Git `revision` and `dirty` (tracked files only), `platform`,
-  Python `implementation` and `version`, the `suite`, the `jobs` count, and
-  the `selected_steps` in registry order.
+  Python `implementation` and `version`, the `suite`, the `jobs` count, the
+  `selected_steps` in registry order, and `step_filter`, which is null unless
+  `--step` narrowed the run.
 - per step, `outcome`, one of `passed`, `failed`, `skipped_platform`,
   `skipped_capability`, `missing_capability`, `timeout`, `launch_error`,
   `crash`, `interrupted` or `not_run`. On Windows, `crash` means an exit code

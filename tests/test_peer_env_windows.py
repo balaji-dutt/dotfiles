@@ -556,6 +556,12 @@ class ServeWindowsTests(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         self.assertEqual(self.recorded(other, "run-tests")["args"], ["fast", "--require-capabilities"])
 
+        selected = slug + "-steps"
+        self.assertEqual(self.push(f"{sha}:{MODULE.REF_NAMESPACE}{selected}").returncode, 0)
+        code, out, err = self.run_request(selected, sha, "test", "fast", "--jobs", "2", "--step", "repo-ops")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.recorded(selected, "run-tests")["args"], ["fast", "--step", "repo-ops", "--jobs", "2"])
+
     def test_entrypoint_failure_and_error_line_fail_the_run(self):
         slug, sha = self.publish("fail")
         code, out, err = self.run_request(slug, sha, "test", "fast")

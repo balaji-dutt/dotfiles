@@ -378,7 +378,8 @@ class RunnerCaseReportTests(unittest.TestCase):
         self.assertEqual(payload["schema_version"], 2)
         self.assertEqual(payload["state"], "complete")
         self.assertEqual(set(payload["context"]),
-                         {"dirty", "jobs", "platform", "python", "revision", "selected_steps", "suite"})
+                         {"dirty", "jobs", "platform", "python", "revision", "selected_steps", "step_filter", "suite"})
+        self.assertIsNone(payload["context"]["step_filter"])
         self.assertEqual(payload["context"]["jobs"], 1)
         self.assertEqual(payload["context"]["selected_steps"],
                          ["bad", "good", "other-platform", "plain", "skipped", "vanish"])
