@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "issue": "dots-366p",
+  "scope": "public-artifact-retention-only",
+  "platform": "darwin-arm64",
+  "status": "retained-and-verified",
+  "operationalReady": false,
+  "activation": false,
+  "tapRevision": "0a387923d61aaa6a18955425fd1a11328cf30c83",
+  "v2SourceRevision": "891bb1ba27226896e237752663fa4d9e5067ed1d",
+  "v2SourceRevisionVerification": "approved-plan-reference-only-not-independently-verified",
+  "retention": {
+    "locationClass": "owned-private-quarantine-outside-git-and-disposable-caches",
+    "locationRecordedIn": "private-retention-receipt-and-task-report",
+    "receiptFilename": "retention-receipt.json",
+    "directoryMode": "0700",
+    "fileMode": "0600",
+    "preexistingDirectoryPolicy": "refuse-collision",
+    "preexistingFilePolicy": "exclusive-create-no-symlink-follow",
+    "privateConfigurationStateOrCredentialsRead": false,
+    "archiveExtraction": false,
+    "archiveOrPackageExecution": false,
+    "installation": false,
+    "inheritedAuthenticationProxyOrClientConfiguration": false,
+    "budgets": {
+      "perDownloadSeconds": 120,
+      "socketTimeoutSeconds": 15,
+      "formulaMaxBytes": 131072,
+      "archiveMaxBytes": 268435456,
+      "redirectLimit": 5
+    }
+  },
+  "artifacts": [
+    {
+      "role": "v2-candidate",
+      "version": "2.4.5",
+      "formula": {
+        "filename": "opencode-v2.rb",
+        "sourceUrl": "https://raw.githubusercontent.com/anomalyco/homebrew-tap/0a387923d61aaa6a18955425fd1a11328cf30c83/opencode-v2.rb",
+        "actualUrl": "https://raw.githubusercontent.com/anomalyco/homebrew-tap/0a387923d61aaa6a18955425fd1a11328cf30c83/opencode-v2.rb",
+        "bytes": 1128,
+        "sha256": "c64c5bf107e673b8aafc41d8b8db8fdb6c5983cf07f3366bdef15f426d63b2c1",
+        "checksumBasis": "computed-from-retained-public-formula",
+        "retained": true,
+        "declaredVersionVerified": true,
+        "declaredArm64UrlAndChecksumVerified": true
+      },
+      "archive": {
+        "filename": "opencode-2.4.5-darwin-arm64.zip",
+        "sourceUrl": "https://opencode.ai/files/bin/2.4.5/opencode-darwin-arm64.zip",
+        "actualUrl": "https://opencode.ai/files/bin/2.4.5/opencode-darwin-arm64.zip",
+        "bytes": 117406524,
+        "expectedSha256": "97077ee772f5ec5f6a5ab9c8365b1022c3fe83368f4aec83d38eb544dfb3400e",
+        "sha256": "97077ee772f5ec5f6a5ab9c8365b1022c3fe83368f4aec83d38eb544dfb3400e",
+        "retained": true,
+        "checksumVerified": true,
+        "zipMagicVerified": true,
+        "zipInventoryInspected": false
+      }
+    },
+    {
+      "role": "v1-recovery-runtime",
+      "version": "1.19.6",
+      "formula": {
+        "filename": "opencode.rb",
+        "sourceUrl": "https://raw.githubusercontent.com/anomalyco/homebrew-tap/0a387923d61aaa6a18955425fd1a11328cf30c83/opencode.rb",
+        "actualUrl": "https://raw.githubusercontent.com/anomalyco/homebrew-tap/0a387923d61aaa6a18955425fd1a11328cf30c83/opencode.rb",
+        "bytes": 1483,
+        "sha256": "de083c64cb07e3719f53c3d4b72379b5badd59f744438d3e0a118c294fd92659",
+        "checksumBasis": "computed-from-retained-public-formula",
+        "retained": true,
+        "declaredVersionVerified": true,
+        "declaredArm64UrlAndChecksumVerified": true
+      },
+      "archive": {
+        "filename": "opencode-1.19.6-darwin-arm64.zip",
+        "sourceUrl": "https://github.com/anomalyco/opencode/releases/download/v1.19.6/opencode-darwin-arm64.zip",
+        "actualUrlWithoutTemporarySignedQuery": "https://release-assets.githubusercontent.com/github-production-release-asset/975734319/4334c9b3-0414-4137-8aec-a80504580ebf",
+        "fullActualUrlRecordedInPrivateReceipt": true,
+        "bytes": 64493115,
+        "expectedSha256": "c0be3f34dde2fdcb31b25120f303c6ed5b69b828f16e5e0fbecff21a882adda1",
+        "sha256": "c0be3f34dde2fdcb31b25120f303c6ed5b69b828f16e5e0fbecff21a882adda1",
+        "retained": true,
+        "checksumVerified": true,
+        "zipMagicVerified": true,
+        "zipInventoryInspected": false
+      }
+    }
+  ],
+  "rollbackReadiness": {
+    "status": "unverified-later-separately-approved-execution",
+    "runtimeArchivesEstablishFullKegBackup": false,
+    "remainingGaps": [
+      "See installed-package-observation.json for read-only package, link, pin, receipt and dependency metadata; those observations do not establish backup or restoration.",
+      "Complete v1 keg, receipt, permissions, symlinks and required dependency backup and restoration remain unverified.",
+      "Private configuration, cache, data and state backup and version-aware restoration remain unverified; no live content was read or backed up.",
+      "Release-specific state-migration and downgrade constraints remain unresolved; v2-written state is not asserted to work in v1.",
+      "Any loss of newly created v2 history during rollback requires explicit user acceptance.",
+      "Moving Homebrew formula resolution must be rechecked against the approved recipe at execution time; a pin does not select a historical initial version.",
+      "Coordinated package conflict resolution, Brewfile and hold changes, exact installation and restoration steps require separately approved execution."
+    ]
+  },
+  "otherRequiredGates": {
+    "sourcePacketAndPluginMatrix": "inactive-and-unintegrated-see-input-manifest-operational-matrix-and-plugin-client-matrix",
+    "enabledDotfilesReviewLoopTests": "unverified-and-unwaived",
+    "enabledHomelabReviewLoopTests": "unverified-and-unwaived",
+    "effectiveRuntimePolicy": "unverified-later-operational-evidence"
+  },
+  "installedV1AndHomebrewPin": "unchanged-no-installation-or-hold-change-see-installed-package-observation"
+}

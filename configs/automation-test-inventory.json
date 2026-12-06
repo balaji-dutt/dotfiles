@@ -839,6 +839,19 @@
       "rationale": "The registered suite is offline. Real Docker helper discovery and exact OpenCode evidence require opt-in execution. DCP maintenance work is tracked by dots-4qc; its mandatory missing runtime acceptance ledger remains blocked despite scoped smoke observations. Offline coverage is not DCP, personal-plugin or native-platform qualification."
     },
     {
+      "id": "opencode-v2-macos-snapshots",
+      "classification": "archived",
+      "paths": ["configs/opencode-v2/macos-2.4.5/source-inputs/**"],
+      "owner": {"kind": "archive", "name": "quarantined committed macOS consumer inputs", "source": "c145e24095d06a397e6a596d24cbc981ebb7372e"},
+      "languages": ["bash", "jsonc"],
+      "platforms": ["linux", "macos", "wsl2"],
+      "risk": "low",
+      "side_effects": ["none"],
+      "test_layers": ["provenance"],
+      "coverage": {"suite_id": "opencode-v2-macos-readiness", "status": "covered", "work_item": "dots-366p", "test_paths": ["tests/test_opencode_v2_macos_candidate.py"], "behavior_requirements": []},
+      "rationale": "Raw committed inputs are non-executable .source records outside discovery/deployment, not new production automation. Independently pinned bytes and metadata reject coordinated tampering; copied helpers run only inside synthetic consumer fixtures. Coverage does not establish effective native policy, private artifact availability, state recovery or operational readiness. The existing owner/consumer preparation and withheld closure remain unchanged."
+    },
+    {
       "id": "peer-env",
       "classification": "owned",
       "paths": ["assets/peer-env"],

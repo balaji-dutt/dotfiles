@@ -1,5 +1,20 @@
 # OpenCode v2 plugin migration status
 
+## macOS-first readiness packet: not ready for cutover
+
+**dots-366p** records an inactive macOS-native candidate for OpenCode **2.4.5**
+and upstream DCP **3.2.2**. The [Mac readiness runbook](opencode-v2-macos-cutover.md)
+captures committed inputs, proposed exact plugin/client versions, retained public
+v2/v1 archives and the required operational decisions. No runnable aggregate is
+emitted. Required agent mappings, withheld skill closure, enabled review-loop
+evidence, integrated source and usable package/application-state recovery remain
+unresolved. OpenCode **1.19.6 remains active and Homebrew-pinned** on the observed Mac.
+
+The planned route is first-party Claude Agent, not ex-machina/auth-choice; cited
+search uses OpenAI login then a configured Anthropic API key. Seven retirements
+remain future cutover actions. The older sidecar/proof records below describe
+retained historical evidence, not the chosen Mac activation instructions.
+
 ## Delivered: inactive compatibility assets
 
 The [compatibility bundle](../../private_dot_config/opencode/compat/USAGE.md)

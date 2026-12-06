@@ -1,0 +1,379 @@
+{
+  "metadata_version": 1,
+  "kind": "inactive-public-declared-plugin-client-readiness-record",
+  "issue": "dots-366p",
+  "observed_date": "2026-12-06",
+  "active": false,
+  "runnable": false,
+  "readiness": "incomplete-blocked",
+  "authority": "Reference-only consumer metadata; not OpenCode configuration, a plugin registry, an installer input, or authorization to cut over.",
+  "sources": {
+    "main_commit": "c145e24095d06a397e6a596d24cbc981ebb7372e",
+    "plugin_commit": "b14feacf48dcf6abbc1ef37fadd6185866adc35d",
+    "main_public_paths": [
+      "private_dot_config/opencode/opencode.jsonc",
+      "private_dot_config/opencode/tui.json",
+      "private_dot_config/opencode/opencode-quota/quota-toast.json",
+      "private_dot_config/opencode/opencode-notifier.json.tmpl"
+    ],
+    "plugin_public_paths": [
+      "private_dot_config/opencode/compat/",
+      ".opencode/compat/review-loop-v2/"
+    ],
+    "source_authority": "Main supplies global policy, search-model intent and notifier options; branch supplies inactive compatibility packages. The old branch-global configuration is not an integrated candidate.",
+    "evidence_boundary": "Public committed inputs and public npm/GitHub HTTP metadata/source only; no installed cache, credentials, environment values, logs, imports, installation, plugin execution or provider calls. npm dist integrity and GitHub asset digests below are declarations, not downloaded-byte verification."
+  },
+  "host": {
+    "version": "2.4.5",
+    "commit": "891bb1ba27226896e237752663fa4d9e5067ed1d",
+    "platform": "macos-arm64",
+    "channel": "anomalyco/tap/opencode-v2",
+    "effective_state": "Not inspected or changed; approved baseline leaves OpenCode 1.19.6 active.",
+    "public_contract_evidence": {
+      "server_plugins": "https://github.com/anomalyco/opencode/blob/891bb1ba27226896e237752663fa4d9e5067ed1d/services/site/src/docs/content/plugins.mdx",
+      "client_config": "https://github.com/anomalyco/opencode/blob/891bb1ba27226896e237752663fa4d9e5067ed1d/services/site/src/docs/content/cli/config.mdx",
+      "client_plugins": "https://github.com/anomalyco/opencode/blob/891bb1ba27226896e237752663fa4d9e5067ed1d/services/site/src/docs/content/cli/plugins.mdx",
+      "entrypoint_resolution": "https://github.com/anomalyco/opencode/blob/891bb1ba27226896e237752663fa4d9e5067ed1d/packages/plugin/src/host.ts",
+      "sdk_manifest": "https://github.com/anomalyco/opencode/blob/891bb1ba27226896e237752663fa4d9e5067ed1d/packages/plugin/package.json"
+    },
+    "declared_contract": [
+      "Server configuration uses plugins entries: package strings or objects with package and options. Relative local directories resolve from the declaring file; configured single files are skipped.",
+      "Applicable plugin arrays accumulate in precedence order. Disable directives address plugin IDs; later entries can re-enable them.",
+      "The host resolves server then package root, and a separate tui export. A package configured on the server exposes its TUI component to connected CLI clients automatically.",
+      "CLI-only plugins and ordered client directives belong in the single global cli.json, not a project-local client file.",
+      "The selected host declares @opencode/plugin 2.4.5 and optional @opentui/core and @opentui/solid peers >=0.8.0. Plugin manifests' lower SDK floors are declarations, not effective dependency-resolution proof."
+    ],
+    "version_policy": {
+      "initial_versions": "Exact versions below are frozen proposals, not @latest, ranges, environment-substituted pins or active registrations.",
+      "host_behavior": "Selected-release docs declare startup and 24-hour automatic update/reload for @latest, version ranges and Git branches/ranges. Exact versions and full commits stay pinned; bare names can still move through explicit plugin update.",
+      "source_install": "No automatic source install is authorized. Future normal startup can install missing configured packages in the background; even exact pins do not make startup an offline source check.",
+      "qualification": "Minimal manifest/default-export/ownership checks only. Declared native-v2 support does not establish our integrated wiring, effective policy, enabled fixtures or normal-use success."
+    }
+  },
+  "client_ownership": {
+    "target": "~/.config/opencode/cli.json",
+    "xdg_target": "$XDG_CONFIG_HOME/opencode/cli.json",
+    "schema_reference": "https://opencode.ai/v2/cli.json",
+    "installed_file": "Unknown and deliberately unread; do not overwrite or assume absent.",
+    "legacy_main_tui": {
+      "theme": "system",
+      "plugin_specs": ["@slkiser/opencode-quota@4", "@tarquinen/opencode-dcp@3.2.2"],
+      "disposition": "Historical source intent only. Do not copy this file as cli.json or rely on its one-time migration. Selected-release theme has name/mode fields; preserve system-mode intent through an explicit later client merge."
+    },
+    "future_registration_rule": "One exact server package entry each for DCP, quota and notifier. Their TUI exports arrive through the server; do not duplicate those packages in cli.json. Preserve unrelated client settings and directives.",
+    "notifier_duplicate_control": {
+      "upstream_reference_only_directive": "-opencode.notifications",
+      "declared_ordering": "Upstream documents that a later matching directive wins over enabling wildcards or IDs.",
+      "operational_config_approved": false,
+      "status": "Decision required to preserve equivalent existing delivery ownership and focus/notification policy. Neither an enabling wildcard nor disabling opencode.notifications is approved operational configuration; the upstream selector is reference evidence only."
+    }
+  },
+  "initial_packages": [
+    {
+      "package": "@tarquinen/opencode-dcp",
+      "version": "3.2.2",
+      "initial_spec": "@tarquinen/opencode-dcp@3.2.2",
+      "selection": "Approved upstream baseline",
+      "public_declared_support": "Native-v2 default object id opencode-dcp with setup(ctx); legacy server remains separate.",
+      "entrypoints": {"server": "./dist/index.js", "client_tui": "./tui.tsx", "client_types": "./dist/tui.d.ts", "plugin_id": "opencode-dcp"},
+      "ownership": "Server context/compress/RPC and client DCP panel; single server registration, no duplicate cli.json package.",
+      "options": {
+        "owner": "Global/custom-directory/project dcp.jsonc or dcp.json; project overrides global",
+        "registration_options": {},
+        "reference_only_proposal": {"autoUpdate": false},
+        "defaults_requiring_reconciliation": {"enabled": true, "autoUpdate": true, "compress.permission": "allow", "experimental.allowSubAgents": false, "experimental.customPrompts": false},
+        "boundary": "No dcp.jsonc is emitted. Existing DCP options/protected tools/limits and agent-specific compress permission must be reconciled by the candidate owner. Native ask uses permission.assert and requires OpenCode >=2.0.29."
+      },
+      "dependency_floors": {
+        "peer": {"@opencode-ai/plugin": ">=1.18.29"},
+        "runtime": {"@opencode-ai/sdk": "^1.4.3", "@opentui/core": "^0.4.5", "@opentui/solid": "^0.4.5", "solid-js": "^1.9.12", "jsonc-parser": "^3.3.1", "@anthropic-ai/tokenizer": "^0.0.4"},
+        "development_only_native_sdk": "@opencode/plugin ^2.0.4; not a declared runtime host minimum",
+        "node_engine": null
+      },
+      "evidence": [
+        "https://registry.npmjs.org/@tarquinen%2Fopencode-dcp/3.2.2",
+        "https://github.com/Tarquinen/opencode-dynamic-context-pruning/blob/4ceee97d8ad7dc1b776f13128a9e9a5fdd8d0d0a/index.ts",
+        "https://github.com/Tarquinen/opencode-dynamic-context-pruning/blob/4ceee97d8ad7dc1b776f13128a9e9a5fdd8d0d0a/lib/v2/index.ts",
+        "https://github.com/Tarquinen/opencode-dynamic-context-pruning/blob/4ceee97d8ad7dc1b776f13128a9e9a5fdd8d0d0a/tui.tsx",
+        "https://github.com/Tarquinen/opencode-dynamic-context-pruning/blob/4ceee97d8ad7dc1b776f13128a9e9a5fdd8d0d0a/README.md"
+      ],
+      "npm_integrity": "sha512-PL2KZ5Fk9VCo9vm0pY8cv8iHxPwdn2zIXGgY63O9wjIJ4SrHJmUJQjavSK0Gbk3ECHeWirZ97olZOodrwZuz7w==",
+      "own_wiring": "pending-preserved-options-and-compress-policy",
+      "dependency_diagnostic": "DCP declares ^0.4.5 OpenTUI runtime dependencies and the selected host declares >=0.8.0 peers. These metadata observations do not demonstrate a conflict with host-provided SDK resolution or a concrete consumer wiring defect. Declared native support is accepted; this is not a readiness blocker or a request for a compatibility campaign. Any concrete symptom belongs to separately approved ordinary use.",
+      "unknowns": ["Existing DCP options/protected tools/limits and agent-specific compress policy still require consumer-owned reconciliation; no upstream dependency incompatibility is established."],
+      "cleanup_scope": "Source hooks clean Responses HTTP /responses and WebSocket events. This is not universal Anthropic Messages HTTP/SSE output-filter parity. Private fork and optional dcp-output filter remain parked, neither activated nor deleted."
+    },
+    {
+      "package": "@slkiser/opencode-quota",
+      "version": "6.3.0",
+      "initial_spec": "@slkiser/opencode-quota@6.3.0",
+      "selection": "Current public npm latest observation frozen to an exact native release; @4 is the v1 line",
+      "public_declared_support": "README OpenCode >=2.0.26; manifest @opencode/plugin >=2.0.28. Use the stricter declared SDK floor without claiming installed alignment.",
+      "entrypoints": {"server": "./dist/index.js", "client_tui": "./dist/tui.js", "plugin_id": "@slkiser/opencode-quota.server", "unused_desktop_export": "./dist/gui-experimental.cjs"},
+      "ownership": "Server owns provider/integration reads, settings, usage and quota RPC. TUI renders panels/status/toasts from server data. One server package loads both; cli.json must not repeat the package.",
+      "options": {
+        "registration_options": {},
+        "owner": "opencode-quota/settings.jsonc in the OpenCode config directory; client UI saves settings through the server",
+        "committed_v4_source": "private_dot_config/opencode/opencode-quota/quota-toast.json",
+        "reference_only_committed_v4_values": {
+          "enabledProviders": ["openai", "anthropic", "opencode-go"],
+          "opencodeGoWindows": ["rolling", "weekly", "monthly"],
+          "enableToast": false,
+          "requestTimeoutMs": 12000,
+          "minIntervalMs": 600000,
+          "formatStyle": "singleWindow",
+          "resetTimeDecimals": 0,
+          "tuiCommandDisplay": "dialog",
+          "sessionTokenScope": "tree",
+          "tuiSidebarPanel": {"enabled": true, "opencodeGoPreferredWindow": "rolling"},
+          "tuiCompactStatus": {"enabled": true, "homeBottom": true, "sessionPrompt": false, "suppressWhenNativeProviderQuota": false}
+        },
+        "partial_declared_v6_mapping": {
+          "providers.checking.requestTimeoutMs": 12000,
+          "providers.checking.minIntervalMs": 600000,
+          "words.resetDecimals": 0,
+          "words.sessionTokens": "tree",
+          "sidebar.show": true,
+          "statusLine.home": true
+        },
+        "mapping_status": "Blocked, incomplete reference only. Preserve exactly the committed enabledProviders allowlist [openai, anthropic, opencode-go], without enabling additional providers. v6 providers.off is a denylist and does not by itself establish equivalent allowlist behavior; no inferred provider semantics or mapping is approved. Toast has multiple switches, and statusLine/session/window semantics need explicit reconciliation. Do not emit these partial mappings as operational settings.",
+        "preservation": "Do not assume 4.x option parity. Reconcile main's public quota settings and old Anthropic shim before future startup. README declares first-start settings conversion from 4.x/5.x; no conversion or state inspection performed.",
+        "startup_boundary": "Native source binds host integration credentials and serves refresh/status/settings actions. Future startup/use may fetch provider quota/pricing and persist settings; none is source-readiness validation."
+      },
+      "dependency_floors": {
+        "node": "^22.13.0 || >=23.4.0",
+        "peer": {"@opencode/plugin": ">=2.0.28"},
+        "optional_peers": {"solid-js": ">=1.9.0", "@opentui/core": ">=0.5.17", "@opentui/solid": ">=0.5.17"},
+        "runtime": {"jsonc-parser": "^3.3.1", "@opentelemetry/api": "~1.9.1"}
+      },
+      "evidence": [
+        "https://registry.npmjs.org/@slkiser%2Fopencode-quota/6.3.0",
+        "https://github.com/slkiser/opencode-quota/blob/v6.3.0/README.md",
+        "https://github.com/slkiser/opencode-quota/blob/v6.3.0/docs/readme/configuration.md",
+        "https://github.com/slkiser/opencode-quota/blob/v6.3.0/src/index.ts",
+        "https://github.com/slkiser/opencode-quota/blob/v6.3.0/src/plugin.ts"
+      ],
+      "npm_integrity": "sha512-9/3722wGYPzWkvSDh43Tz1IfTvXFWbI0vtiSmRNQ0P07fh7lxXSaLj+EC4RfCCrOVvh7YM4bp39hKNdZpUpETg==",
+      "own_wiring": "blocked-pending-settings-and-disable-old-order",
+      "unknowns": ["Committed v4 values are captured, but their complete supported v6 mapping and settings-conversion disposition remain blocked; effective first-party Claude quota behavior remains later operational evidence."]
+    },
+    {
+      "package": "@plannotator/opencode",
+      "version": "0.29.20",
+      "initial_spec": "@plannotator/opencode@0.29.20",
+      "selection": "Current public npm latest observation and matching immutable non-prerelease GitHub CLI release",
+      "public_declared_support": "Stable @opencode/plugin server adapter, core submit_plan and native slash commands; capability fallbacks for older V2 hosts",
+      "entrypoints": {"server": "./dist/server.js via exports[.]", "legacy_main_only": "dist/index.js", "plugin_id": "plannotator", "client_tui": null},
+      "ownership": "Server plugin invokes separately pinned local CLI runtime; no Plannotator package registration in cli.json. No ./server export: package metadata explicitly keeps V1 main and V2 root exports distinct.",
+      "reference_only_options_record": {"workflow": "plan-agent", "runtime": "cli", "planningAgents": ["plan", "plan-GPT-xhigh", "special-builder", "agent-engineer"]},
+      "project_overlay_question": "Dotfiles adds Plan-Trial in its applicable default profile. Preserve that conditional profile intent without globally enabling Plan-Trial or registering a second Plannotator package. Reconcile accumulated global/project options.",
+      "dependency_floors": {"bun_engine": ">=1.4.4", "development_only_native_sdk": "@opencode/plugin 2.0.32; no peer/native host minimum is declared in the npm manifest", "cli_runtime": "Explicit plannotator CLI 0.29.20; do not fall back to an unknown PATH version"},
+      "cli_pair": {
+        "name": "plannotator",
+        "version": "0.29.20",
+        "release_tag": "v0.29.20",
+        "github_release_id": 470736687,
+        "immutable_release": true,
+        "platform_asset": "plannotator-darwin-arm64",
+        "url": "https://github.com/backnotprop/plannotator/releases/download/v0.29.20/plannotator-darwin-arm64",
+        "declared_sha256": "0df1f297454b48a6d7418ef976359a49171335625ff4f4d173d4c72720ec99e6",
+        "retained_or_executed_here": false,
+        "alignment": "Public same-version pair selected; actual wrapper/PATH/pin and installed CLI alignment unknown and blocked."
+      },
+      "evidence": [
+        "https://registry.npmjs.org/@plannotator%2Fopencode/0.29.20",
+        "https://api.github.com/repos/backnotprop/plannotator/releases/tags/v0.29.20",
+        "https://github.com/backnotprop/plannotator/blob/v0.29.20/apps/opencode-plugin/README.md",
+        "https://github.com/backnotprop/plannotator/blob/v0.29.20/apps/opencode-plugin/server.ts"
+      ],
+      "npm_integrity": "sha512-yDbOevOFiGa64sXvMB+Lpie22Qj4MyGqEXm6SHZU3MVg10ed6vB8JrL2sAKKBn3CuKYgsWvcHZmVdK5Oj3okpw==",
+      "own_wiring": "blocked-pending-cli-wrapper-and-profile-alignment",
+      "unknowns": ["Package declares postinstall copying command/skill assets. No scripts run or installation authorized; later asset ownership/collision handling must preserve generated/withheld closure.", "Upstream documents that V2 cancellation is not yet forwarded to the CLI/review server; no cancellation parity is claimed."]
+    },
+    {
+      "package": "cc-safety-net",
+      "version": "2.9.1",
+      "initial_spec": "cc-safety-net@2.9.1",
+      "selection": "Current public npm latest observation frozen exactly, not older research 2.7.1",
+      "public_declared_support": "Native Effect plugin id cc-safety-net; default object has effect(ctx) plus separate legacy server",
+      "entrypoints": {"server": "./dist/index.js", "explicit_native_subpath": "./opencode/v2 maps to ./dist/index.js", "native_types": "./dist/opencode-v2.d.ts", "client_tui": null, "plugin_id": "cc-safety-net"},
+      "ownership": "Server tool execute.before and shell create.before hooks; no client package",
+      "reference_only_options_record": {"shell": "posix"},
+      "dependency_floors": {"node": ">=22", "optional_peers": {"@opencode/plugin": "^2.0.6", "@opencode-ai/plugin": "^1.18.29"}},
+      "evidence": [
+        "https://registry.npmjs.org/cc-safety-net/2.9.1",
+        "https://github.com/kenryu42/cc-safety-net/blob/267e8d083eccd0512da3652c6b632bb20b33d2fd/src/entries/index.ts",
+        "https://github.com/kenryu42/cc-safety-net/blob/267e8d083eccd0512da3652c6b632bb20b33d2fd/src/hosts/opencode/v2.ts"
+      ],
+      "npm_integrity": "sha512-/pTf6FYjevlkwjPGTM2fLaHvEmXzNSQMFloXprUMM52XshsctHNxPXK2gurYQibFNyLkTXSezgIWvxOKrYMqJQ==",
+      "own_wiring": "blocked-pending-selected-shell-and-effective-policy-evidence",
+      "unknowns": ["2.4.5 satisfies the declared native SDK range; actual shell routing/policy behavior remains unverified. Native setup contains a POSIX shell probe; reading source did not execute it.", "A newer package is not evidence that DF319 is resolved and does not authorize retrying denied preparation or weakening secret guards."]
+    },
+    {
+      "package": "envsitter-guard",
+      "version": "0.1.1",
+      "initial_spec": "envsitter-guard@0.1.1",
+      "selection": "Current public npm latest observation frozen exactly",
+      "public_declared_support": "OpenCode 2 >=2.0.32; default object id envsitter-guard with setup(ctx), separate V1 server()",
+      "entrypoints": {"server": "./dist/index.js", "plugin_id": "envsitter-guard", "client_tui": null},
+      "ownership": "Server tools/hooks/permission evaluation; no client package",
+      "reference_only_options_record": {},
+      "dependency_floors": {"runtime": {"envsitter": "^0.1.1", "@opencode-ai/plugin": "^1.19.3"}, "optional_peer": {"@opencode/plugin": ">=2.0.32"}, "node_engine": null},
+      "evidence": [
+        "https://registry.npmjs.org/envsitter-guard/0.1.1",
+        "https://github.com/boxpositron/envsitter-guard/blob/f68281ac2188ec73d620d89ccfc24d391da00cfe/README.md",
+        "https://github.com/boxpositron/envsitter-guard/blob/f68281ac2188ec73d620d89ccfc24d391da00cfe/index.ts"
+      ],
+      "npm_integrity": "sha512-pGqq3gyTDvBjfDyPb7ZBWrfg69O2uZbMMnEDopPoEq4bWxbySg0h9+sGpm1an1AZhjnh3BESdUB3nrd15pjoxg==",
+      "own_wiring": "blocked-pending-integrated-permission-and-tool-mapping",
+      "unknowns": ["2.4.5 exceeds the declared host floor; no installed transitive-version alignment is asserted. Upstream declares project env-value output scrubbing at runtime; none was performed in this source-only task."]
+    },
+    {
+      "package": "@mohak34/opencode-notifier",
+      "version": "1.3.3",
+      "initial_spec": "@mohak34/opencode-notifier@1.3.3",
+      "selection": "Current public npm latest observation frozen exactly",
+      "public_declared_support": "Dual generation package; native server setupV2 and separate TUI export",
+      "entrypoints": {"server": "./dist/index.js", "client_tui": "./dist/tui.js", "plugin_id": "opencode-notifier"},
+      "ownership": "Server executes custom command once per event even without a terminal; terminal owns sound/popup/bell/focus. Register once on server, inherit TUI component; no duplicate cli.json package.",
+      "options": {
+        "registration_options": {},
+        "owner": "opencode-notifier.json on the relevant server/client machine",
+        "reference_only_macos_existing_values": {
+          "sound": false,
+          "notification": false,
+          "bell": false,
+          "showProjectName": true,
+          "showSessionTitle": true,
+          "suppressWhenFocused": false,
+          "command": {"enabled": true, "path": "opencode-notifier-bridge", "args": ["--title", "OpenCode - {event}", "--message", "{message}", "--event", "{event}"], "minDuration": 0},
+          "events": {
+            "subagent_complete": {"sound": false, "notification": false, "command": false, "bell": false},
+            "user_cancelled": {"sound": false, "notification": false, "command": false, "bell": false},
+            "session_started": {"sound": false, "notification": false, "command": false, "bell": false},
+            "user_message": {"sound": false, "notification": false, "command": false, "bell": false},
+            "client_connected": {"sound": false, "notification": false, "command": false, "bell": false}
+          }
+        },
+        "focus_policy": "Preserve committed macOS false suppression and existing bridge behavior. No focused-session selection, new focus feature or upstream default substitution. V2 server commands are not focus-suppressed."
+      },
+      "dependency_floors": {"optional_peers": {"@opencode/client": ">=2.0.18 <3", "@opencode/plugin": ">=2.0.18 <3", "@opencode-ai/plugin": ">=1.17.0 <2"}, "runtime": {"is-wsl": "^3.1.0", "node-notifier": "^10.0.1", "@particle/dbus-next": "0.11.4"}, "node_engine": null},
+      "evidence": [
+        "https://registry.npmjs.org/@mohak34%2Fopencode-notifier/1.3.3",
+        "https://github.com/mohak34/opencode-notifier/blob/1ba30b8ce1001ab0a3ec08d0c5bdb7c1ce1aa494/README.md",
+        "https://github.com/mohak34/opencode-notifier/blob/1ba30b8ce1001ab0a3ec08d0c5bdb7c1ce1aa494/src/index.ts"
+      ],
+      "npm_integrity": "sha512-aakDCcVSXX7uyH2nltHRdYAk+fA0xcDpqpQMsxMWUaHW55zyIN1xPNRla9nUzIV9xU/jY4jjcWwe5Q3o78eW7w==",
+      "own_wiring": "blocked-pending-bridge-and-client-duplicate-reconciliation",
+      "unknowns": ["The existing bridge's availability on the eventual server and retained event behavior need integrated evidence. No bridge process was invoked. Upstream labels macOS focus detection untested; this does not authorize a focus-policy change."]
+    }
+  ],
+  "claude_route": {
+    "selected": "first-party claude-agent",
+    "host_version": "2.4.5",
+    "separate_npm_registration": null,
+    "entrypoint_evidence": "https://github.com/anomalyco/opencode/tree/891bb1ba27226896e237752663fa4d9e5067ed1d/packages/core/src/plugin/provider/claude-agent",
+    "model_ids": null,
+    "effort_and_sampling": "Blocked pending supported operational mapping; do not invent native model IDs, aliases or effective sampling.",
+    "ordering": "At separately approved cutover disable opencode-claude-bridge@1.11.5 before selecting first-party Claude Agent. No ex-machina/auth-choice activation or grant reuse for API search.",
+    "parked": ["private_dot_config/opencode/compat/auth-choice", "private_dot_config/opencode/compat/auth-choice/auth"]
+  },
+  "local_adapter_records": [
+    {
+      "package_id": "dotfiles-agent-identity-compat",
+      "path": "private_dot_config/opencode/compat/agent-identity",
+      "entrypoint": "server.js",
+      "owner": "global server",
+      "options_record": {"enabled": false},
+      "future_order": "Disable @gotgenes/opencode-agent-identity before enabling the local replacement.",
+      "boundary": "Request-local primary identity only; full-history agent_attribution remains unavailable, not package parity."
+    },
+    {
+      "package_id": "dotfiles-agent-attestation-compat",
+      "path": "private_dot_config/opencode/compat/agent-attestation",
+      "entrypoint": "server.js",
+      "owner": "global server",
+      "options_record": {"enabled": false, "handoffMode": "command", "dialect": "bash"},
+      "future_order": "Disable plugins/opencode-agent-attestation.js before enabling the v2 collector; reconcile selected source-pair layout with the existing collector.",
+      "boundary": "Point-time first-valid-step primary-definition source pairs, not prior-request proof. compat-v2 ledger stays separate. Workspace verification, new approval receipt production and direct PowerShell rewriting retain their existing gates."
+    },
+    {
+      "package_id": "dotfiles-websearch-cited-compat",
+      "package_version": "0.1.0",
+      "path": "private_dot_config/opencode/compat/websearch-cited",
+      "entrypoint": "server.js",
+      "owner": "global server",
+      "options_record": {"enabled": false, "version": 1},
+      "options_record_complete": false,
+      "selected_order": [
+        {"id": "openai", "transport": "openai", "model": "gpt-6-luna", "credential_policy": "OpenAI OAuth/login through the selected host integration; browser versus headless method remains explicit future wiring"},
+        {"id": "anthropic-api", "transport": "anthropic", "model": "claude-haiku-4-5", "credential_policy": "Configured ANTHROPIC_API_KEY reference only; separate API billing accepted"}
+      ],
+      "excluded_middle_route": "No Anthropic OAuth/key middle selection and no borrowed Claude Agent grant.",
+      "main_intent": "Preserve main's gpt-6-luna and claude-haiku-4-5 search models. Branch example-options.json uses illustrative different models and three selections; it is not final configuration.",
+      "future_order": "Disable plugins/opencode-websearch-cited-compat.js before enabling the same-named websearch_cited tool replacement.",
+      "boundary": "No credential values or resolver/refresh calls. Complete options and the selected OAuth method/refresh acknowledgement require later explicit configuration; this deliberately incomplete disabled record must not be registered."
+    },
+    {
+      "package_id": "dotfiles-permission-capture-compat",
+      "package_version": "0.0.0",
+      "path": "private_dot_config/opencode/compat/permission-capture",
+      "entrypoint": "server.js",
+      "owner": "global server",
+      "options_record": {"enabled": false},
+      "future_order": "Disable plugins/opencode-permission-capture.js before enabling the five identical permission_capture_* controls.",
+      "boundary": "Enablement alone does not record. Explicit executing-session start is required; no environment autostart, inherited child enrollment or old-log discovery."
+    },
+    {
+      "package_id": "review-loop-v2",
+      "package_version": "0.1.0",
+      "path": ".opencode/compat/review-loop-v2",
+      "entrypoint": "src/index.mjs",
+      "owner": "dotfiles repository server; frozen agentic-tooling snapshot",
+      "canonical_commit": "263c5a1137584b2840be6463c0a1d2012710de28",
+      "options_record": {"enabled": false, "policyPath": ".opencode/opencode-tooling.config.jsonc", "capabilities": {"shellObservation": true, "bareMarkerCompatibility": true}},
+      "dependency_floors": {"node": ">=24", "preparation_package_manager": "pnpm@11.0.8", "required_prepared_versions": {"jsonc-parser": "3.3.1", "picomatch": "4.0.7"}},
+      "future_order": "Reconcile pending gates first; disable .opencode/plugins/review-loop-marker.js, review-loop-enforcer.js and review-loop-gate.js before enabling the single v2 entry. Preserve policy and existing v1/Claude sentinel state.",
+      "boundary": "DF319 required enabled consumer test remains blocked/unverified and unwaived. No dependency preparation retry, guard exception or snapshot mutation."
+    },
+    {
+      "package_id": "dcp-output-compat",
+      "path": "private_dot_config/opencode/compat/dcp-output",
+      "entrypoint": "server.js",
+      "owner": "global server, optional",
+      "options_record": {"enabled": false},
+      "disposition": "parked",
+      "boundary": "Private DCP fork and optional Anthropic Messages filter remain preserved. Upstream 3.2.2 Responses cleanup is not proof this filter is universally obsolete."
+    }
+  ],
+  "future_retirements": [
+    {"identity": "@franlol/opencode-md-table-formatter", "source": "main global plugin entry", "state": "future-only", "retained_responsibility": "No replacement plugin activated"},
+    {"identity": "private_dot_config/opencode/plugins/opencode-quota-anthropic-compat.js", "source": "dotfiles global autodiscovery", "state": "future-only", "retained_responsibility": "Disable before native quota activation; retain required quota/provider behavior through explicit options"},
+    {"identity": "private_dot_config/opencode/plugins/opencode-feature-ci-reminder.js", "source": "dotfiles global autodiscovery", "state": "future-only", "retained_responsibility": "Existing CI/hold policy unchanged"},
+    {"identity": ".opencode/plugins/editor-markdownlint-suppress.js", "source": "dotfiles repository autodiscovery", "state": "future-only", "retained_responsibility": "Existing editor/lint policy unchanged in readiness"},
+    {"identity": ".opencode/plugins/event-tap.js", "source": "dotfiles repository autodiscovery", "state": "future-only", "retained_responsibility": "No event-capture replacement implicitly enabled"},
+    {"identity": "agentic-tooling planning-guard plugin", "exact_owner_path": "plugins/workflow-planning-guard.js", "source": "Known original-source reference in agentic-tooling, confirmed by user; current consumer revision not freshly captured here", "active_plugin_id": null, "state": "future-only-original-source-known", "retained_responsibility": "Retain planning restrictions and approved handoff policy when the old guard is retired"},
+    {"identity": "homelab bridge-path guard", "exact_owner_path": ".opencode/plugins/claude-bridge-opencode-path-guard.js", "source": "Known original-source reference in homelab, confirmed by user; current consumer revision not freshly captured here", "active_plugin_id": null, "state": "future-only-original-source-known", "retained_responsibility": "Retain homelab DCP responsibilities; guard retirement does not retire DCP"}
+  ],
+  "remaining_questions": [
+    {"id": "client-existing-file", "status": "blocked", "question": "What reviewed merge preserves the unknown existing global cli.json and equivalent existing notification delivery ownership, avoiding duplicate package registrations without assuming an enabling wildcard or built-in notification disable is approved?", "permitted_next_evidence": "Owner's separately authorized client/configuration decision preserving focus/notification policy; no live file read in this task"},
+    {"id": "dcp-options", "status": "pending-consumer-reconciliation", "question": "Which existing DCP options/protected tools/limits and agent-specific compress policy must the consumer preserve?", "permitted_next_evidence": "Committed public options/policy reconciliation only; declared native support is accepted and metadata alone establishes no dependency conflict or new compatibility gate"},
+    {"id": "quota-settings", "status": "blocked", "question": "What exact v6 mapping preserves only the committed provider allowlist [openai, anthropic, opencode-go] and all required main quota options through conversion and shim retirement?", "permitted_next_evidence": "Consumer-owned exact allowlist/options mapping from committed public inputs and declared settings contracts; no inferred denylist equivalence or automatic conversion acceptance"},
+    {"id": "plannotator-pair-wiring", "status": "blocked", "question": "Which future wrapper and explicit CLI 0.29.20 pin are selected, with global planningAgents plus default-only Plan-Trial and no duplicate package/command ownership?", "permitted_next_evidence": "Candidate owner's public wrapper/profile composition and release-pair checks; unknown installed CLI alignment stays blocked"},
+    {"id": "first-party-models", "status": "blocked", "question": "What supported first-party claude-agent model/effort/sampling mappings preserve each required route?", "permitted_next_evidence": "Operational matrix decision; no invented catalog IDs or provider/login/catalog calls"},
+    {"id": "search-method", "status": "blocked", "question": "Which explicitly selected OpenAI browser/headless OAuth method and complete disabled options implement the two-route policy without changing main's search models?", "permitted_next_evidence": "Reference-only consumer options review; no credential resolution or refresh"},
+    {"id": "local-layout", "status": "blocked", "question": "Does the assembled consumer layout preserve existing source-pair collector lookup and dependency-free local package support paths?", "permitted_next_evidence": "Candidate owner's isolated own-fixture layout/composition checks; frozen owner bytes remain unchanged"},
+    {"id": "DF319", "status": "blocked-unverified-unwaived", "question": "Required dotfiles enabled review-loop consumer fixture lacks prepared dependencies after CC Safety Net #319 refused preparation.", "permitted_next_evidence": "Root must obtain a narrowly permitted preparation path before the existing enabled consumer test; do not retry denied commands, loosen guards or substitute caches", "evidence": "docs/automation/opencode-v2-review-loop-adoption.md"},
+    {"id": "HLunshare", "status": "blocked-unverified-unwaived", "question": "Required homelab enabled review-loop consumer verification remains blocked by unshare; this metadata does not establish exact owner package/options/path or waive that test.", "permitted_next_evidence": "Owner supplies exact frozen consumer identity/options and a permitted existing enabled test path; no unshare bypass or homelab writes"},
+    {"id": "owner-retirement-revisions", "status": "pending-owner-inventory", "question": "Bind the known original-source paths agentic-tooling plugins/workflow-planning-guard.js and homelab .opencode/plugins/claude-bridge-opencode-path-guard.js to the selected consumer revisions before operational retirement.", "permitted_next_evidence": "Root/owner inventory; original-source paths are known, current consumer revisions are not freshly captured here, and paths are not guessed active plugin IDs"},
+    {"id": "effective-state", "status": "not-established", "question": "Future approved normal startup/use must establish integrated agents, plugin dispatch, client duplicate behavior, permission enforcement and required review flows.", "permitted_next_evidence": "Separately approved execution boundary only; debug config/debug agents/standalone are not offline validators"}
+  ],
+  "activation_order_record": [
+    "Require separately approved cutover and supported integrated candidate; this metadata remains non-runnable while required rows are unresolved.",
+    "Reconcile existing pending review gates and preserve policy/sentinels before disabling old implementations.",
+    "Disable old bridge, local same-name tools/adapters, three v1 review-loop entries and approved future retirements before enabling their selected replacements; no dual registration.",
+    "Merge reviewed server plugins/options and global cli.json client directives once; keep DCP/quota/notifier TUI ownership server-derived.",
+    "Use exact initial versions, explicit CLI pair and approved dependency provisioning; no registry registration is inferred for private local packages.",
+    "Only later authorized normal startup/use may install/load packages or access state/providers. Record actual results separately from public declared support and preserve all unwaived consumer gates."
+  ]
+}

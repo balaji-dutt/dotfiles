@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "issue": "dots-366p",
+  "observedOn": "2026-12-06",
+  "scope": "nonmutating macOS package metadata, not an installed-state backup",
+  "architecture": "arm64",
+  "opencode": {
+    "commandPath": "/opt/homebrew/bin/opencode",
+    "reportedVersion": "1.19.6",
+    "formula": "anomalyco/tap/opencode",
+    "linkedKeg": "1.19.6",
+    "pinned": true,
+    "builtAsBottle": false,
+    "pouredFromBottle": false,
+    "receiptPresent": true,
+    "kegPresent": true,
+    "backupCreated": false,
+    "receiptDependencies": [
+      {"name": "pcre2", "version": "10.49", "direct": false},
+      {"name": "ripgrep", "version": "15.2.0", "direct": true}
+    ]
+  },
+  "currentlyLinkedDependencies": [
+    {"name": "pcre2", "version": "10.49"},
+    {"name": "ripgrep", "version": "16.0.0"}
+  ],
+  "limits": [
+    "Receipt dependency versions and currently linked versions differ; historical dependency-keg availability was not verified.",
+    "The complete OpenCode keg, dependency kegs, receipt and link arrangement have not been backed up or restored.",
+    "No live OpenCode config, state, database, credential or service files were inspected.",
+    "V2 was not installed or executed and the V1 pin was not changed."
+  ],
+  "operationalReady": false,
+  "activationAllowed": false
+}
