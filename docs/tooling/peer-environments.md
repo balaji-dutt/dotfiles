@@ -415,7 +415,10 @@ connections reuse a control socket under
 `/tmp/peer-env-<uid>/` for two minutes; that directory is created mode 0700,
 and multiplexing is skipped when the directory is not private to the user or
 the socket path would exceed the OS limit (OpenSSH needs 17 spare characters
-for its temporary name while binding).
+for its temporary name while binding). Connections to a Windows peer are
+never multiplexed: a `git push` that shared the probe's connection reached
+`serve` as an `identity` request and failed with
+`bad line length character: PEER`.
 
 On Windows, state is `%USERPROFILE%\.local\state\dotfiles\peer-env`, regardless
 of XDG variables. New private directories and atomic cache files have a protected
@@ -761,6 +764,13 @@ The relaunch from an elevated token runs only when the test process is itself
 elevated. None of this runs inside an sshd session, so the elevated session,
 the inherited link protection, and cleanup after a dropped connection are
 covered only by a live run from a client.
+
+Live acceptance from WSL2 Debian against the Windows peer passed on
+2026-12-06 at snapshot `a5c5bb93a875`: `audit all assets/peer-env
+tests/test_peer_env.py` exited 0, and `test all fast` exited 0 with 37 steps
+passed, 10 skipped, and none failed. Afterwards the Windows checkout held no
+`refs/peer-env/*` ref and no worktree besides `main`. The same acceptance from
+a macOS client has not run yet.
 
 Lifecycle tests also cover aggregate deadlines, cooperative signals, cleanup
 failure, legacy compatibility, capability refusal, retained unverified
