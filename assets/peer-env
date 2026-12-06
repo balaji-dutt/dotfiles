@@ -63,6 +63,9 @@ DEFAULT_TTL = 300
 DEFAULT_CONNECT_TIMEOUT = 3
 DEFAULT_RUN_TIMEOUT = 900
 RUN_CAPABILITY = "run-lifecycle-v1"
+TEST_SELECTION_CAPABILITY = "test-selection-v1"
+STEP_ID_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
+MAX_TEST_JOBS = 16
 CACHE_VERSION = 2
 PUBLISH_TIMEOUT = 120
 PREPARE_TIMEOUT = 60
@@ -154,6 +157,47 @@ def run_timeout(value: str | float) -> float:
     if not math.isfinite(seconds) or not 0 < seconds <= 86400:
         raise ConfigError("timeout must be finite and in (0, 86400] seconds")
     return seconds
+
+
+def step_id(value: str) -> str:
+    if not STEP_ID_RE.fullmatch(value):
+        raise ConfigError(f"invalid step id {value!r}")
+    return value
+
+
+def test_jobs(value: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,3}", value) or not 1 <= int(value) <= MAX_TEST_JOBS:
+        raise ConfigError(f"jobs must be an integer from 1 to {MAX_TEST_JOBS}")
+    return int(value)
+
+
+def parse_test_options(tokens: list[str]) -> list[str]:
+    require = False
+    jobs: int | None = None
+    steps: list[str] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--require-capabilities" and not require:
+            require = True
+            index += 1
+        elif token in ("--step", "--jobs") and index + 1 < len(tokens):
+            value = tokens[index + 1]
+            if token == "--step":
+                steps.append(step_id(value))
+            elif jobs is None:
+                jobs = test_jobs(value)
+            else:
+                raise ConfigError("--jobs given more than once")
+            index += 2
+        else:
+            raise ConfigError(f"unexpected test argument {token!r}")
+    options = ["--require-capabilities"] if require else []
+    for name in steps:
+        options += ["--step", name]
+    if jobs is not None:
+        options += ["--jobs", str(jobs)]
+    return options
 
 
 def private_directory(directory: Path) -> None:
@@ -1056,6 +1100,7 @@ def _run_on_peers(
     args: argparse.Namespace,
     environ: dict[str, str] | os._Environ[str],
     build_request: Callable[[argparse.Namespace], list[str]],
+    needs: tuple[str, ...] = (),
 ) -> int:
     config = load_config(environ)
     environ, agent = agent_preflight(args, environ)
@@ -1083,6 +1128,14 @@ def _run_on_peers(
             emit(f"{peer.name} reachable (unrestricted); refusing to use an unrestricted key")
             emit(f'report "not verified on {peer.platform}: peer unreachable (unrestricted key)"')
             emit(f"only the owner sets allow_unrestricted in {config.path}")
+            continue
+        advertised = (result.identity or {}).get("capabilities") or []
+        lacking = [name for name in needs if name not in advertised]
+        if lacking:
+            missing = ", ".join(lacking)
+            emit(f"{peer.name} protocol-mismatch: peer lacks {missing}; "
+                 "its checkout must pull main first (rerun with --fresh after it does)")
+            emit(f'report "not verified on {peer.platform}: peer lacks {missing}"')
             continue
         targets.append(peer)
     if not targets:
@@ -1136,13 +1189,13 @@ def cmd_test(args: argparse.Namespace, environ: dict[str, str] | os._Environ[str
     if args.suite not in SUITES:
         raise ConfigError(f"suite must be one of {', '.join(SUITES)}")
 
-    def build(a: argparse.Namespace) -> list[str]:
-        request = ["test", a.suite]
-        if a.require_capabilities:
-            request.append("--require-capabilities")
-        return request
-
-    return _run_on_peers(args, environ, build)
+    options: list[str] = ["--require-capabilities"] if args.require_capabilities else []
+    for name in args.step or []:
+        options += ["--step", name]
+    if args.jobs is not None:
+        options += ["--jobs", str(args.jobs)]
+    needs = (TEST_SELECTION_CAPABILITY,) if args.step or args.jobs is not None else ()
+    return _run_on_peers(args, environ, lambda a: ["test", a.suite, *options], needs)
 
 
 def cmd_clean(args: argparse.Namespace, environ: dict[str, str] | os._Environ[str]) -> int:
@@ -1515,7 +1568,7 @@ class Serve:
         tools = {tool: shutil.which(tool, path=self.env["PATH"]) is not None for tool in REMOTE_TOOLS}
         payload = {
             "protocol": PROTOCOL,
-            "capabilities": [RUN_CAPABILITY],
+            "capabilities": [RUN_CAPABILITY, TEST_SELECTION_CAPABILITY],
             "uname": self.uname,
             "kernel": self.kernel,
             "platform": self.platform,
@@ -1760,9 +1813,10 @@ class Serve:
         elif kind == "test":
             if not rest or rest[0] not in SUITES:
                 raise Refused(f"test needs a suite: {', '.join(SUITES)}")
-            extra = rest[1:]
-            if extra not in ([], ["--require-capabilities"]):
-                raise Refused("test accepts only --require-capabilities")
+            try:
+                extra = parse_test_options(rest[1:])
+            except ConfigError as error:
+                raise Refused(f"test accepts only --require-capabilities, --step ID and --jobs N: {error}")
             commands = [self.entrypoint("run-tests", rest[0], *extra)]
             scan_errors = False
         else:
@@ -2023,6 +2077,15 @@ def serve_main(argv_rest: list[str], environ: dict[str, str] | os._Environ[str])
 # CLI
 
 
+def cli_type(convert: Callable[[str], object]) -> Callable[[str], object]:
+    def parse(value: str) -> object:
+        try:
+            return convert(value)
+        except ConfigError as error:
+            raise argparse.ArgumentTypeError(str(error)) from error
+    return parse
+
+
 def add_probe_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--fresh", action="store_true", help="ignore the probe cache")
     parser.add_argument("--ttl", type=int, default=DEFAULT_TTL, help="probe cache lifetime in seconds")
@@ -2031,7 +2094,7 @@ def add_probe_flags(parser: argparse.ArgumentParser) -> None:
 
 def add_run_flags(parser: argparse.ArgumentParser) -> None:
     add_probe_flags(parser)
-    parser.add_argument("--timeout", type=run_timeout, default=DEFAULT_RUN_TIMEOUT, help="execution budget in seconds (default: 900)")
+    parser.add_argument("--timeout", type=cli_type(run_timeout), default=DEFAULT_RUN_TIMEOUT, help="execution budget in seconds (default: 900)")
     retention = parser.add_mutually_exclusive_group()
     retention.add_argument("--rm", action="store_true", help="compatibility alias for default cleanup")
     retention.add_argument("--keep-worktree", action="store_true", help="retain the worktree and ref for debugging")
@@ -2061,6 +2124,10 @@ def build_parser() -> argparse.ArgumentParser:
     test.add_argument("peer", help="'all' (what agents use) or one peer label")
     test.add_argument("suite", nargs="?", default="fast", help="suite name (default fast)")
     test.add_argument("--require-capabilities", action="store_true")
+    test.add_argument("--step", action="append", type=cli_type(step_id), metavar="ID",
+                      help="run only this registry step; may be repeated; the run is partial")
+    test.add_argument("--jobs", type=cli_type(test_jobs), metavar="N",
+                      help=f"forward --jobs N (1-{MAX_TEST_JOBS}) to the peer's runner")
     add_run_flags(test)
     test.set_defaults(func=cmd_test)
 

@@ -285,6 +285,21 @@ def select_steps(registry: Registry, suite: str) -> tuple[Step, ...]:
     return tuple(step for step in registry.steps if suite in step.suites)
 
 
+def filter_steps(
+    registry: Registry, suite: str, steps: tuple[Step, ...], step_ids: list[str]
+) -> tuple[Step, ...]:
+    wanted = set(step_ids)
+    known = {step.step_id for step in registry.steps}
+    unknown = sorted(wanted - known)
+    if unknown:
+        raise ConfigurationError(f"--step references unknown step(s): {', '.join(unknown)}")
+    selected = {step.step_id for step in steps}
+    outside = sorted(wanted - selected)
+    if outside:
+        raise ConfigurationError(f"--step names step(s) outside suite {suite!r}: {', '.join(outside)}")
+    return tuple(step for step in steps if step.step_id in wanted)
+
+
 def _write_guard_shims(directory: Path) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     for command in ("bd", "dolt"):
@@ -755,6 +770,7 @@ def run_steps(
     case_report: bool = False,
     progress: Callable[[RunResult], None] | None = None,
     jobs: int = 1,
+    partial_of: int | None = None,
 ) -> RunResult:
     platform = current_platform()
     results: dict[int, StepResult] = {}
@@ -976,11 +992,18 @@ def run_steps(
     step_results = recorded()
     totals = {status: sum(result.status == status for result in step_results)
               for status in ("pass", "skip", "fail")}
-    print(f"SUMMARY pass={totals['pass']} skip={totals['skip']} fail={totals['fail']}")
+    partial = f" partial={len(steps)}/{partial_of}" if partial_of is not None else ""
+    print(f"SUMMARY pass={totals['pass']} skip={totals['skip']} fail={totals['fail']}{partial}")
     return RunResult(platform, step_results)
 
 
-def run_context(repo_root: Path, suite: str, steps: tuple[Step, ...], jobs: int) -> dict[str, object]:
+def run_context(
+    repo_root: Path,
+    suite: str,
+    steps: tuple[Step, ...],
+    jobs: int,
+    step_filter: list[str] | None = None,
+) -> dict[str, object]:
     def git(*args: str) -> str | None:
         try:
             completed = subprocess.run(
@@ -1003,6 +1026,7 @@ def run_context(repo_root: Path, suite: str, steps: tuple[Step, ...], jobs: int)
         },
         "suite": suite,
         "selected_steps": [step.step_id for step in steps],
+        "step_filter": step_filter,
         "jobs": jobs,
     }
 
@@ -1013,8 +1037,9 @@ def write_report(
     result: RunResult,
     *,
     context: dict[str, object] | None = None,
+    step_filter: list[str] | None = None,
 ) -> None:
-    payload = {
+    payload: dict[str, object] = {
         "schema_version": 1,
         "platform": result.platform,
         "selected_suites": [suite],
@@ -1035,6 +1060,8 @@ def write_report(
         },
         "exit_code": result.exit_code,
     }
+    if step_filter is not None:
+        payload["step_filter"] = step_filter
     if context is not None:
         payload["schema_version"] = 2
         payload["state"] = result.state
@@ -1081,10 +1108,23 @@ def _job_count(value: str) -> int:
     return count
 
 
+def _step_id(value: str) -> str:
+    if not ID_PATTERN.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"invalid step id: {value!r}")
+    return value
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", nargs="?", default="fast", choices=(*SUITES, "all"))
     parser.add_argument("--list", action="store_true", help="validate and list selected steps")
+    parser.add_argument(
+        "--step",
+        action="append",
+        type=_step_id,
+        metavar="ID",
+        help="run only this step of the selected suite; may be repeated; the run is reported as partial",
+    )
     parser.add_argument(
         "--require-capabilities",
         action="store_true",
@@ -1146,6 +1186,10 @@ def main(argv: list[str] | None = None) -> int:
         steps = select_steps(registry, args.suite)
         if not steps:
             raise ConfigurationError(f"suite {args.suite!r} has no registered steps")
+        step_filter = sorted(set(args.step)) if args.step else None
+        partial_of = len(steps) if step_filter is not None else None
+        if step_filter is not None:
+            steps = filter_steps(registry, args.suite, steps, step_filter)
         if args.case_report and not args.report_file:
             raise ConfigurationError("--case-report requires --report-file")
     except ConfigurationError as error:
@@ -1159,12 +1203,14 @@ def main(argv: list[str] | None = None) -> int:
     report_path = args.report_file
     if report_path and not report_path.is_absolute():
         report_path = repo_root / report_path
-    context = run_context(repo_root, args.suite, steps, args.jobs) if args.case_report else None
+    context = (
+        run_context(repo_root, args.suite, steps, args.jobs, step_filter) if args.case_report else None
+    )
     progress = None
     if context is not None:
         def progress(partial: RunResult) -> None:
             try:
-                write_report(report_path, args.suite, partial, context=context)
+                write_report(report_path, args.suite, partial, context=context, step_filter=step_filter)
             except OSError as error:
                 print(f"WARNING: cannot update report {report_path}: {error}", file=sys.stderr)
 
@@ -1177,10 +1223,11 @@ def main(argv: list[str] | None = None) -> int:
         case_report=args.case_report,
         progress=progress,
         jobs=args.jobs,
+        partial_of=partial_of,
     )
     if report_path:
         try:
-            write_report(report_path, args.suite, result, context=context)
+            write_report(report_path, args.suite, result, context=context, step_filter=step_filter)
         except OSError as error:
             print(f"ERROR: cannot write report {report_path}: {error}", file=sys.stderr)
             return 2

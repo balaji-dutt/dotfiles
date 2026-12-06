@@ -451,11 +451,63 @@ class LifecycleTests(unittest.TestCase):
 
     def test_old_server_is_refused_before_publish(self) -> None:
         helper = self.fixture.peer_repo("peer") / "assets" / "peer-env"
-        helper.write_text(helper.read_text().replace('"capabilities": [RUN_CAPABILITY]', '"capabilities": []'))
+        helper.write_text(helper.read_text().replace(
+            '"capabilities": [RUN_CAPABILITY, TEST_SELECTION_CAPABILITY]', '"capabilities": []'))
         result = self.fixture.run("test", "all", "fast")
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertIn("server-first rollout", result.stderr)
         self.assertFalse(any("receive-pack" in call["command"] for call in self.fixture.ssh_calls()))
+
+    def test_selection_needs_a_server_that_advertises_it(self) -> None:
+        helper = self.fixture.peer_repo("peer") / "assets" / "peer-env"
+        source = helper.read_text()
+        self.assertIn('"capabilities": [RUN_CAPABILITY, TEST_SELECTION_CAPABILITY]', source)
+        helper.write_text(source.replace(
+            '"capabilities": [RUN_CAPABILITY, TEST_SELECTION_CAPABILITY]', '"capabilities": [RUN_CAPABILITY]'))
+        for extra in (["--step", "repo-ops"], ["--jobs", "2"]):
+            with self.subTest(extra=extra):
+                result = self.fixture.run("test", "all", "fast", *extra, "--fresh")
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertIn(f"peer lacks {MODULE.TEST_SELECTION_CAPABILITY}", result.stderr)
+                self.assertIn(f'report "not verified on {OTHER_PLATFORMS[0]}: peer lacks', result.stderr)
+        self.assertFalse(any("receive-pack" in call["command"] for call in self.fixture.ssh_calls()))
+        plain = self.fixture.run("test", "all", "fast")
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+
+    def test_serve_validates_test_selection(self) -> None:
+        server = self.server()
+        worktree = self.fixture.root
+        accepted = {
+            ("fast",): ["fast"],
+            ("fast", "--require-capabilities"): ["fast", "--require-capabilities"],
+            ("platform", "--jobs", "4", "--step", "b-step", "--step", "a1"):
+                ["platform", "--step", "b-step", "--step", "a1", "--jobs", "4"],
+            ("all", "--step", "repo-ops", "--require-capabilities"):
+                ["all", "--require-capabilities", "--step", "repo-ops"],
+        }
+        for request, expected in accepted.items():
+            with self.subTest(request=request):
+                commands, scan_errors = server.exec_commands(worktree, ["test", *request])
+                self.assertEqual(commands, [["./assets/run-tests.sh", *expected]])
+                self.assertFalse(scan_errors)
+        refused = (
+            ("fast", "--step"),
+            ("fast", "--step", "-x"),
+            ("fast", "--step", "Bad"),
+            ("fast", "--step", "a;b"),
+            ("fast", "--jobs", "0"),
+            ("fast", "--jobs", str(MODULE.MAX_TEST_JOBS + 1)),
+            ("fast", "--jobs", "2", "--jobs", "3"),
+            ("fast", "--jobs", "+2"),
+            ("fast", "--jobs", "9" * 5000),
+            ("fast", "--step", "a" * 5000 + "-"),
+            ("fast", "--require-capabilities", "--require-capabilities"),
+            ("fast", "--report-file", "x"),
+            ("fast", "--case-report"),
+        )
+        for request in refused:
+            with self.subTest(request=request), self.assertRaises(MODULE.Refused):
+                server.exec_commands(worktree, ["test", *request])
 
     def test_server_signal_stops_owned_child_then_cleans(self) -> None:
         for signum in (signal.SIGTERM, signal.SIGHUP):
@@ -1333,6 +1385,17 @@ class RunTests(unittest.TestCase):
         self.assertEqual(fixture.run("test", "alpha", "bogus").returncode, 2)
         (fixture.local / "stub-mode.txt").write_text("exit7\n", encoding="utf-8")
         self.assertEqual(fixture.run("test", "alpha").returncode, 7)
+
+    def test_test_forwards_step_selection_and_jobs(self) -> None:
+        fixture = self.fixture()
+        result = fixture.run("test", "alpha", "fast", "--jobs", "2", "--step", "repo-ops", "--step", "lint")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("stub tests ran: fast --step repo-ops --step lint --jobs 2", result.stdout)
+        for bad in (["--step", "Bad"], ["--jobs", "0"], ["--jobs", "x"]):
+            with self.subTest(bad=bad):
+                refused = fixture.run("test", "alpha", "fast", *bad)
+                self.assertEqual(refused.returncode, 2, refused.stderr)
+                self.assertIn("error: argument", refused.stderr)
 
     def test_all_skips_unreachable_and_reports_unverified(self) -> None:
         fixture = self.fixture(

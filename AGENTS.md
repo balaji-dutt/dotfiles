@@ -289,6 +289,14 @@ and serving checklists.
   `test all fast` runs once per task however many lines repeat it. `all`
   means every reachable other environment; do not name a peer. `fast` is the
   suite unless the test you changed is registered only in another suite.
+- After a full peer run fails, fix rounds may rerun only the failing or
+  changed steps with
+  `./assets/peer-env test all fast --step <id> [--step <id>]...`. Such a
+  run prints `partial=K/N` and is never the verification result: one full
+  `test all fast` (no `--step`) must exit 0 after the last edit, and the final
+  response reports that run's exit code. A peer skipped with
+  `peer lacks test-selection-v1` needs its checkout to pull `main`; report
+  the quoted statement and fall back to the full run.
 - Platform-sensitive paths are `.chezmoiscripts/**`, `.chezmoi*`, templated
   `dot_*`/`private_*` files with OS conditionals, `assets/**` shell or Python
   helpers, `bin/**`, `tests/**`, `configs/test-suites.json`, and

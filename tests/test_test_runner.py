@@ -1058,6 +1058,61 @@ class TestRunnerTests(unittest.TestCase):
         self.assertIn("Selected steps: 1", result.stdout)
         self.assertNotIn("PASS alpha", result.stdout)
 
+    def test_step_filter_runs_named_steps_and_reports_partial(self) -> None:
+        self.fixture.write_script("second.py", "raise SystemExit(0)\n")
+        self.fixture.write_script("third.py", "raise SystemExit(0)\n")
+        self.fixture.steps.append(self.fixture.step("beta", ["fast"], "second.py"))
+        self.fixture.steps.append(self.fixture.step("delta", ["integration"], "third.py"))
+        self.fixture.steps.append(self.fixture.step("gamma", ["fast"], "third.py"))
+        self.fixture.write_registry()
+        report = self.fixture.root / "partial.json"
+
+        result = self.fixture.run("fast", "--step", "gamma", "--step", "alpha", "--step", "gamma",
+                                  "--report-file", str(report))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PASS alpha", result.stdout)
+        self.assertIn("PASS gamma", result.stdout)
+        self.assertNotIn("beta", result.stdout)
+        self.assertLess(result.stdout.index("PASS alpha"), result.stdout.index("PASS gamma"))
+        self.assertIn("SUMMARY pass=2 skip=0 fail=0 partial=2/3", result.stdout)
+        payload = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(payload["schema_version"], 1)
+        self.assertEqual(payload["step_filter"], ["alpha", "gamma"])
+        self.assertEqual([step["id"] for step in payload["steps"]], ["alpha", "gamma"])
+
+        full = self.fixture.run("fast", "--report-file", str(report))
+        self.assertEqual(full.returncode, 0, full.stderr)
+        self.assertNotIn("partial=", full.stdout)
+        self.assertNotIn("step_filter", json.loads(report.read_text(encoding="utf-8")))
+
+        everything = self.fixture.run("all", "--step", "delta")
+        self.assertEqual(everything.returncode, 0, everything.stderr)
+        self.assertIn("partial=1/4", everything.stdout)
+
+        v2 = self.fixture.run("fast", "--step", "beta", "--case-report", "--report-file", str(report))
+        self.assertEqual(v2.returncode, 0, v2.stderr)
+        payload = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(payload["schema_version"], 2)
+        self.assertEqual(payload["context"]["step_filter"], ["beta"])
+        self.assertEqual(payload["context"]["selected_steps"], ["beta"])
+        self.assertEqual(payload["step_filter"], ["beta"])
+
+    def test_step_filter_rejects_unknown_and_out_of_suite_steps(self) -> None:
+        self.fixture.write_script("second.py", "raise SystemExit(0)\n")
+        self.fixture.steps.append(self.fixture.step("delta", ["integration"], "second.py"))
+        self.fixture.write_registry()
+        cases = {
+            ("--step", "missing"): "unknown step(s): missing",
+            ("fast", "--step", "delta"): "outside suite 'fast': delta",
+            ("--step", "Not-An-Id"): "invalid step id",
+        }
+        for args, message in cases.items():
+            with self.subTest(args=args):
+                result = self.fixture.run(*args)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("PASS", result.stdout)
+
     def test_child_failure_returns_one(self) -> None:
         self.fixture.write_script("pass.py", "raise SystemExit(19)\n")
         result = self.fixture.run()
