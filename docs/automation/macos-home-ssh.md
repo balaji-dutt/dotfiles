@@ -115,6 +115,9 @@ dedicated key whose `authorized_keys` line forces `peer-env serve`; see
 - A Wi-Fi reconnect at home can briefly show an IPv4 address before its DHCP
   options arrive. That reads as foreign, so the helper turns sshd off and ends
   open sessions; the next run turns it back on.
+- Wi-Fi joined to another SSID on the same router, such as an IoT or guest
+  VLAN, reports a different DHCP domain, so Remote Login stays off while wired.
+  Turn off Auto-Join for that network in System Settings > Wi-Fi.
 - If the router's ARP entry expires on an idle Ethernet link, the MAC check
   fails and sshd turns off until traffic refreshes it. Leave `router_mac` empty
   if that happens often.
