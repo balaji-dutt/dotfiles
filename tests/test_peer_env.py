@@ -1169,6 +1169,16 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(MODULE.push_url(peer), "M4MacBook:Documents/development/dotfiles")
         self.assertEqual(argv[1], "-T")
 
+    def test_windows_peers_never_share_a_connection(self) -> None:
+        env = {"HOME": "/tmp/h", "PATH": "/usr/bin", "XDG_STATE_HOME": "/tmp/h/.local/state"}
+        peer = MODULE.Peer("win", "BigRig", "windows", "~/dotfiles", None, 3, False)
+        options = MODULE.ssh_options(peer, env)
+        self.assertIn("ControlMaster=no", options)
+        self.assertIn("ControlPath=none", options)
+        self.assertIn("ControlPersist=no", options)
+        self.assertNotIn("ControlMaster=auto", options)
+        self.assertEqual(sum(value.startswith("ControlPath=") for value in options), 1)
+
 
 @POSIX_ONLY
 class ProbeTests(unittest.TestCase):
