@@ -337,13 +337,10 @@ mirror can never supply the feature-branch and `ci/<main>/<sha>` evidence the
 GitHub contract needs (see [GitHub Actions opt-in](#github-actions-opt-in)).
 `tests/test_github_workflows.py` asserts the policy file stays absent.
 
-Why Windows is `continue-on-error`: the initial rollout had known Windows
-`fast` failures, so an advisory Windows job preserved the macOS and Linux
-signal. The hosted Windows lane now has verified zero-failure runs (see
-[Why `windows-all` stays advisory](#why-windows-all-stays-advisory)); removing
-`continue-on-error` remains a separate decision under `dots-4jy.10.21`.
-Linux and macOS do fail the workflow; a red run there is the data this matrix
-collects. Runtimes are pinned to the GitLab lane (Python 3.13,
+All three runners fail the workflow; a red run is the data this matrix
+collects, and it still gates nothing. Windows has no `continue-on-error`:
+while it had one, every run stayed green and Windows failures went unnoticed
+for weeks. Runtimes are pinned to the GitLab lane (Python 3.13,
 Node 24.21.0) so a difference is a platform difference. Actions are pinned by
 major tag; Renovate's `enabledManagers` allowlist excludes `github-actions`,
 so those pins only move by hand.

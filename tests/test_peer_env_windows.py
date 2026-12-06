@@ -387,10 +387,18 @@ switch ($mode) {
 exit 0
 """
 
-FAKE_SSH = """import os, subprocess, sys
-env = dict(os.environ, SSH_ORIGINAL_COMMAND=sys.argv[-1], SSH_CLIENT="192.0.2.1 50000 22")
+FAKE_SSH = """import os, sys
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+os.environ.update(SSH_ORIGINAL_COMMAND=sys.argv[-1], SSH_CLIENT="192.0.2.1 50000 22")
 helper = os.path.join(os.environ["PEER_FIXTURE"], "assets", "peer-env")
-sys.exit(subprocess.run([sys.executable, helper, "serve"], env=env).returncode)
+# main() refuses elevated sessions and hosted runners are elevated; LauncherTests cover the elevated path.
+loader = SourceFileLoader("peer_env_fixture", helper)
+module = module_from_spec(spec_from_loader("peer_env_fixture", loader))
+sys.modules["peer_env_fixture"] = module
+sys.path.insert(0, os.path.dirname(helper))
+loader.exec_module(module)
+sys.exit(module.serve_main([], os.environ))
 """
 
 
@@ -522,6 +530,12 @@ class ServeWindowsTests(unittest.TestCase):
             self.assertEqual(MODULE.main(["serve", MODULE.PROTOCOL, "identity"]), 2)
         self.assertIn("elevated", stderr.getvalue())
         self.assertFalse(self.state.exists())
+
+    def test_unelevated_serve_reaches_serve_main(self):
+        with mock.patch.object(WIN, "elevated", return_value=False), \
+                mock.patch.object(MODULE, "serve_main", return_value=7) as serve:
+            self.assertEqual(MODULE.main(["serve", MODULE.PROTOCOL, "identity"]), 7)
+        serve.assert_called_once_with([MODULE.PROTOCOL, "identity"], os.environ)
 
     def test_receive_pack_accepts_only_the_helper_namespace(self):
         slug, sha = self.publish()
