@@ -4,6 +4,7 @@ import json
 import contextlib
 import io
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -119,6 +120,13 @@ mode=ok
 case "$mode" in
   slow) echo $$ > .cz-audit/child.pid; sleep 30 ;;
   delay) sleep 0.4 ;;
+  rendezvous)
+    meeting=$(cat rendezvous.txt); : > "$meeting/$$"; tries=0
+    while [ "$(ls "$meeting" | wc -l)" -lt 2 ]; do
+      tries=$((tries + 1)); [ "$tries" -gt 100 ] && { echo "ERROR: peers did not overlap" >&2; exit 9; }
+      sleep 0.1
+    done
+    echo "rendezvous home=$HOME" ;;
   error) echo "ERROR: stub failure for $2" >&2; exit 0 ;;
   exit7) exit 7 ;;
 esac
@@ -137,6 +145,11 @@ mode=ok
 case "$mode" in exit7) exit 7 ;; esac
 echo "stub tests ran: $*"
 """
+
+
+def kill_quietly(pid: int) -> None:
+    with contextlib.suppress(OSError):
+        os.kill(pid, signal.SIGKILL)
 
 
 def load_helper_module():
@@ -1420,6 +1433,73 @@ class RunTests(unittest.TestCase):
         nothing = fixture.run("audit", "all", "tracked.txt", "--fresh")
         self.assertEqual(nothing.returncode, 3)
         self.assertEqual(fixture.run("audit", "alpha", "tracked.txt", "--fresh").returncode, 3)
+
+    def test_concurrent_peers_overlap_and_print_whole_blocks(self) -> None:
+        fixture = self.fixture(beta={"mode": "restricted", "platform": OTHER_PLATFORMS[1]})
+        meeting = fixture.root / "meeting"
+        meeting.mkdir()
+        (fixture.local / "stub-mode.txt").write_text("rendezvous\n", encoding="utf-8")
+        (fixture.local / "rendezvous.txt").write_text(f"{meeting}\n", encoding="utf-8")
+        result = fixture.run("audit", "all", "tracked.txt", "--concurrent")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("alpha: ok", result.stderr)
+        self.assertIn("beta: ok", result.stderr)
+        blocks = dict(re.findall(r"^== (\w+) ==\n(.*?)(?=^== |\Z)", result.stdout, re.M | re.S))
+        self.assertEqual(sorted(blocks), ["alpha", "beta"])
+        for name, other in (("alpha", "beta"), ("beta", "alpha")):
+            with self.subTest(peer=name):
+                self.assertIn(f"rendezvous home={fixture.peer_homes[name]}\n", blocks[name])
+                self.assertIn("INFO: stub audit ok check tracked.txt", blocks[name])
+                self.assertNotIn(str(fixture.peer_homes[other]), blocks[name])
+                self.assertFalse(fixture.peer_worktree(name).exists())
+
+    def test_interrupt_stops_every_concurrent_peer_and_requests_cleanup(self) -> None:
+        fixture = self.fixture(beta={"mode": "restricted", "platform": OTHER_PLATFORMS[1]})
+        (fixture.local / "stub-mode.txt").write_text("slow\n", encoding="utf-8")
+        started = time.monotonic()
+        process = subprocess.Popen(
+            [str(fixture.local / "assets" / "peer-env"), "audit", "all", "tracked.txt", "--concurrent"],
+            cwd=fixture.local, env=fixture.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        children: list[int] = []
+        until = time.monotonic() + 30
+        while len(children) < 2 and time.monotonic() < until:
+            time.sleep(0.05)
+            children = [int(text) for name in ("alpha", "beta")
+                        for pid_file in (fixture.peer_repo(name) / "worktrees").glob("peer-env-*/.cz-audit/child.pid")
+                        if (text := pid_file.read_text(encoding="utf-8").strip())]
+        for pid in children:
+            self.addCleanup(kill_quietly, pid)
+        self.assertEqual(len(children), 2, "both peers must be running before the interrupt")
+        process.send_signal(signal.SIGINT)
+        stdout, stderr = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 130, stderr)
+        self.assertEqual(sorted(re.findall(r"^== (\w+) ==$", stdout, re.M)), ["alpha", "beta"])
+        self.assertLess(time.monotonic() - started, 25, "the interrupt must not wait for the peers' runs")
+        removes = {call["host"] for call in fixture.ssh_calls() if " remove " in call["command"]}
+        self.assertEqual(removes, {"alpha-host", "beta-host"})
+
+    def test_one_peer_failing_to_publish_does_not_skip_the_rest(self) -> None:
+        for flags in ([], ["--concurrent"]):
+            with self.subTest(flags=flags):
+                fixture = self.fixture(beta={"mode": "restricted", "platform": OTHER_PLATFORMS[1]})
+                self.assertEqual(fixture.run("probe").returncode, 0)
+                fixture.ssh_state["alpha-host"].update(mode="fail", stderr="Connection refused\n")
+                write_json(fixture.state_path, fixture.ssh_state)
+                (fixture.local / "stub-mode.txt").write_text("exit7\n", encoding="utf-8")
+                result = fixture.run("audit", "all", "tracked.txt", *flags)
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertIn("alpha: Connection refused", result.stderr)
+                self.assertIn("alpha: cleanup incomplete", result.stderr)
+                self.assertIn("alpha: exit 3", result.stderr)
+                self.assertIn("beta: exit 7", result.stderr)
+                fixture.ssh_state["alpha-host"].update(mode="restricted", stderr="")
+                fixture.ssh_state["beta-host"].update(mode="fail", stderr="Connection refused\n")
+                write_json(fixture.state_path, fixture.ssh_state)
+                reordered = fixture.run("audit", "all", "tracked.txt", *flags)
+                self.assertEqual(reordered.returncode, 7, reordered.stderr)
+                self.assertIn("beta: exit 3", reordered.stderr)
 
     def test_unrestricted_peer_requires_opt_in(self) -> None:
         fixture = PeerFixture(

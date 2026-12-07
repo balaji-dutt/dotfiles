@@ -975,9 +975,27 @@
         "test_paths": ["tests/test_peer_env.py", "tests/test_peer_env_windows.py", "tests/test_test_runner.py"],
         "behavior_requirements": [
           {
+            "id": "failure-concurrent-interrupt-stops-and-cleans-every-peer",
+            "kind": "failure",
+            "description": "On interrupt during a --concurrent run, stop every running peer's transport, print its partial output, request cleanup on each, and exit 130 without waiting for the remote runs.",
+            "status": "covered"
+          },
+          {
+            "id": "failure-concurrent-refused-on-native-windows-client",
+            "kind": "failure",
+            "description": "A native Windows client refuses --concurrent with exit 2 before probing or contacting any peer.",
+            "status": "covered"
+          },
+          {
             "id": "failure-lifecycle-deadline-and-cancellation",
             "kind": "failure",
             "description": "Use one aggregate execution deadline, stop owned children on cooperative cancellation, clean preparation failures, and report incomplete cleanup without masking the primary failure or retrying validation.",
+            "status": "covered"
+          },
+          {
+            "id": "failure-one-peer-error-does-not-skip-others",
+            "kind": "failure",
+            "description": "When publishing to or running on one peer raises, report that peer's exit code and continue with the remaining peers in both sequential and --concurrent runs; the overall exit code is the first non-zero code in peer order.",
             "status": "covered"
           },
           {
@@ -1062,6 +1080,12 @@
             "id": "success-audit-and-test-run-in-peer-worktree",
             "kind": "success",
             "description": "Publish the snapshot, run cz-audit or run-tests in a unique disposable worktree, stream output, propagate remote exits and ERROR: lines, archive bounded private logs, and clean on success or failure unless explicitly retained.",
+            "status": "covered"
+          },
+          {
+            "id": "success-concurrent-peers-whole-output",
+            "kind": "success",
+            "description": "With --concurrent, run every peer at once and print each peer's output whole under its own header when it finishes.",
             "status": "covered"
           },
           {

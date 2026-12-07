@@ -183,6 +183,15 @@ class WindowsClientTests(unittest.TestCase):
         with self.assertRaises(WIN.Refused):
             WIN.ssh_executable({"SystemRoot": str(self.root)})
 
+    def test_concurrent_runs_are_refused_before_contacting_peers(self):
+        self.configure()
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stderr(stderr), \
+                mock.patch.object(MODULE, "resolve_probe") as probe:
+            self.assertEqual(MODULE.main(["test", "all", "fast", "--concurrent"]), 2)
+        probe.assert_not_called()
+        self.assertIn("--concurrent is not supported", stderr.getvalue())
+
     def test_windows_selects_all_wsl_and_macos_peers(self):
         config = self.configure()
         self.assertEqual(config.self_platform, "windows")
