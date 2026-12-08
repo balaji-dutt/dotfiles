@@ -278,7 +278,7 @@
       "source": {
         "source": "github",
         "repo": "backnotprop/plannotator",
-        "ref": "v0.29.8"
+        "ref": "v0.29.11"
       },
       "autoUpdate": false
     }
