@@ -11,6 +11,7 @@
 # -----------------------------------------------------------------------------
 versions:
   aoe: "1.26.0" # renovate: datasource=github-releases depName=agent-of-empires/agent-of-empires extractVersion=^v(?<version>.*)$
+  eza: "0.23.5" # renovate: datasource=github-releases depName=eza-community/eza extractVersion=^v(?<version>.*)$
   # dolt moved to .chezmoidata.yaml (dolt_version) so macOS and WSL2 share one
   # pin; wsl-playbook.yml receives it via -e.
   gh: "2.106.0" # renovate: datasource=github-releases depName=cli/cli extractVersion=^v(?<version>.*)$

@@ -116,6 +116,11 @@
       arm64: arm64
     lazygit_arch: "{{ lazygit_arch_map[deb_arch] | default('x86_64') }}"
 
+    eza_arch_map:
+      amd64: x86_64
+      arm64: aarch64
+    eza_arch: "{{ eza_arch_map[deb_arch] | default('x86_64') }}"
+
     # Pinned by chezmoi (.chezmoidata.yaml) and passed via -e on the
     # ansible-playbook command line. Renovate keeps it current.
     lazygit_version: "{{ lazygit_version | default('') }}"
@@ -689,6 +694,78 @@
             path: "{{ gh_extract_dir.path | default('') }}"
             state: absent
           when: (gh_extract_dir.path | default('')) | length > 0
+
+    - name: Check installed eza version
+      ansible.builtin.command: "{{ local_bin }}/eza --version"
+      register: eza_version_cmd
+      changed_when: false
+      failed_when: false
+
+    - name: Parse installed eza version
+      ansible.builtin.set_fact:
+        eza_installed_version: >-
+          {{
+            (eza_version_cmd.stdout | default(''))
+            | regex_search('[0-9]+\.[0-9]+\.[0-9]+')
+            | default('')
+          }}
+
+    - name: Install or upgrade eza
+      when: (eza_installed_version | default('')) != versions.eza
+      block:
+        - name: Create temporary directory for eza extraction
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: eza
+          register: eza_extract_dir
+
+        - name: Download and extract eza release archive
+          ansible.builtin.unarchive:
+            src: "https://github.com/eza-community/eza/releases/download/v{{ versions.eza }}/eza_{{ eza_arch }}-unknown-linux-gnu.tar.gz"
+            dest: "{{ eza_extract_dir.path }}"
+            remote_src: true
+
+        - name: Install eza binary to local bin
+          ansible.builtin.copy:
+            src: "{{ eza_extract_dir.path }}/eza"
+            dest: "{{ local_bin }}/eza"
+            mode: "0755"
+            remote_src: true
+
+        - name: Verify installed eza version
+          ansible.builtin.command: "{{ local_bin }}/eza --version"
+          register: eza_verify_cmd
+          changed_when: false
+
+        - name: Parse verified eza version
+          ansible.builtin.set_fact:
+            eza_verified_version: >-
+              {{
+                (eza_verify_cmd.stdout | default(''))
+                | regex_search('[0-9]+\.[0-9]+\.[0-9]+')
+                | default('')
+              }}
+
+        - name: Assert eza version matches package pin
+          ansible.builtin.assert:
+            that:
+              - eza_verified_version == versions.eza
+            fail_msg: >-
+              eza version mismatch after install
+              (wanted {{ versions.eza }}, got {{ eza_verified_version | default('unknown') }})
+
+      always:
+        - name: Remove temporary eza extraction directory
+          ansible.builtin.file:
+            path: "{{ eza_extract_dir.path | default('') }}"
+            state: absent
+          when: (eza_extract_dir.path | default('')) | length > 0
+
+    - name: Remove apt eza package
+      become: true
+      ansible.builtin.apt:
+        name: eza
+        state: absent
 
     - name: Check installed GitLab CLI version
       ansible.builtin.command: "{{ local_bin }}/glab version"
