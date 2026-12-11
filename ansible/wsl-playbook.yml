@@ -9,6 +9,18 @@
     LANG: C
 
   tasks:
+    - name: Remove eza apt repository
+      become: true
+      ansible.builtin.file:
+        path: /etc/apt/sources.list.d/gierens.list
+        state: absent
+
+    - name: Remove eza GPG key
+      become: true
+      ansible.builtin.file:
+        path: /etc/apt/keyrings/gierens.gpg
+        state: absent
+
     - name: Ensure locales package is installed
       become: true
       ansible.builtin.apt:
