@@ -256,9 +256,10 @@ class RunnerSupervisionTests(unittest.TestCase):
                 self.assertIn('cannot signal step group', error)
                 self.assertEqual(kill.call_count, 2)
 
-    def assert_stopped(self, pid_file: Path) -> None:
+    def assert_stopped(self, pid_file: Path, timeout: float = 5) -> None:
         pid = int(pid_file.read_text(encoding="utf-8"))
-        for _ in range(30):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             status = subprocess.run(["ps", "-p", str(pid), "-o", "stat="],
                                     text=True, capture_output=True, check=False)
             if status.returncode != 0 or status.stdout.lstrip().startswith("Z"):
@@ -367,9 +368,11 @@ class RunnerSupervisionTests(unittest.TestCase):
 
     def wait_for(self, path: Path, timeout: float = 5) -> None:
         deadline = time.monotonic() + timeout
-        while not path.exists() and time.monotonic() < deadline:
+        while time.monotonic() < deadline:
+            if path.exists() and path.read_text(encoding="utf-8").strip():
+                return
             time.sleep(0.05)
-        self.assertTrue(path.exists(), f"{path.name} did not appear")
+        self.fail(f"{path.name} did not appear with content")
 
     def interrupted_run(self, *args: str) -> tuple[int, Path, dict | None]:
         pid_file = self.fixture_pid("interrupted.pid")

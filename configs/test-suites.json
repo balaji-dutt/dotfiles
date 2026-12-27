@@ -670,8 +670,7 @@
       "argv": ["{python}", "-m", "unittest", "-v", "tests.test_repo_ops"],
       "covers": ["tests/test_repo_ops.py"],
       "platforms": ["macos", "wsl2"],
-      "requires": ["bash"],
-      "serial": true
+      "requires": ["bash"]
     },
     {
       "id": "resolve-python3",
@@ -740,8 +739,7 @@
       "suites": ["fast"],
       "argv": ["{python}", "-m", "unittest", "-v", "tests.test_test_runner"],
       "covers": ["tests/test_test_runner.py"],
-      "requires": ["git"],
-      "serial": true
+      "requires": ["git"]
     },
     {
       "id": "test-selection",
