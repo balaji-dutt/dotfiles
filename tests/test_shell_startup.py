@@ -699,5 +699,143 @@ exit 0
         self.assertEqual(values[3], "en_GB.UTF-8")
 
 
+@unittest.skipUnless(ZSH and shutil.which("chezmoi") and shutil.which("jq"), "Zsh, chezmoi, and jq are required")
+class OneDriveWrapperTests(ShellStartupHarness):
+    LAST_RUN = "26.213.1101"
+    STALE_CAMPAIGN = "26163.0823.0004"
+    CASK_BUILD = "26.228.1122.0003"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.calls = self.fixture.root / "calls"
+        self.calls.touch()
+        log = f"printf '%s %s\\n' \"${{0##*/}}\" \"$*\" >> {shlex.quote(str(self.calls))}\n"
+        self.brew = write_executable(
+            self.fixture.fake_bin / "brew",
+            "#!/bin/sh\n" + log
+            + 'case "$1" in\n'
+            '  list) exit "${FAKE_LIST_RC:-0}" ;;\n'
+            '  info) [ -n "$FAKE_CASK_BUILD" ] || exit 1\n'
+            '        printf \'{"casks":[{"version":"%s"}]}\\n\' "$FAKE_CASK_BUILD" ;;\n'
+            '  *) exit "${FAKE_BREW_RC:-0}" ;;\n'
+            "esac\n",
+        )
+        write_executable(
+            self.fixture.fake_bin / "defaults",
+            '#!/bin/sh\n[ -n "$FAKE_CAMPAIGN" ] || exit 1\nprintf \'%s\\n\' "$FAKE_CAMPAIGN"\n',
+        )
+        write_executable(self.fixture.fake_bin / "curl", "#!/bin/sh\n" + log + "printf 404\n")
+        for name in ("sudo", "installer", "osascript", "open"):
+            write_executable(self.fixture.fake_bin / name, "#!/bin/sh\n" + log + "exit 97\n")
+        self.fragment = self.write_home(
+            "65-package-wrappers.zsh",
+            self.render_with_path("dot_local/share/zsh/65-package-wrappers.zsh.tmpl", "macos"),
+        )
+        self.write_home(f"Library/Caches/OneDrive/qmlcache_{self.LAST_RUN}", "")
+
+    def run_wrapper(
+        self,
+        script: str,
+        *,
+        installed: str = "26228.1122.0003",
+        **env: str,
+    ) -> subprocess.CompletedProcess[str]:
+        installed_body = f"print -r -- {installed}" if installed else "return 1"
+        settings = {"FAKE_CAMPAIGN": self.STALE_CAMPAIGN, "FAKE_CASK_BUILD": self.CASK_BUILD}
+        result = self.run_zsh(
+            "_resolve_preferred_command_path() { return 1; }; "
+            f"source {shlex.quote(str(self.fragment))}; "
+            f"DOTFILES_REPO={shlex.quote(str(self.fixture.root / 'dotfiles'))}; "
+            f"_onedrive_installed_build() {{ {installed_body}; }}; "
+            'update_brewfiles() { return "${FAKE_BREWFILE_RC:-0}"; }; '
+            + script,
+            env_updates={**settings, "ORIGINAL_BREW": str(self.brew), **env},
+        )
+        for forbidden in ("sudo", "installer"):
+            self.assertFalse(
+                [call for call in self.call_log() if call.split()[0] == forbidden], self.call_log()
+            )
+        return result
+
+    def call_log(self) -> list[str]:
+        return self.calls.read_text(encoding="utf-8").splitlines()
+
+    def assert_repair_requests(self, build: str, script: str = "onedrive_repair", **env: str) -> None:
+        result = self.run_wrapper(script, **env)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(f"/Mac/Installers/{build}/universal/OneDrive.pkg returned HTTP 404", result.stderr)
+
+    def assert_repair_refuses(self, **env: str) -> None:
+        result = self.run_wrapper("onedrive_repair", **env)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("could not determine which build to reinstall", result.stderr)
+        self.assertFalse([call for call in self.call_log() if call.startswith("curl ")])
+
+    def test_repair_uses_cask_build_when_preference_is_stale(self) -> None:
+        self.assert_repair_requests(self.CASK_BUILD)
+
+    def test_repair_accepts_cask_build_equal_to_last_run(self) -> None:
+        self.assert_repair_requests("26.213.1101.0009", FAKE_CASK_BUILD="26.213.1101.0009")
+
+    def test_repair_prefers_matching_preference(self) -> None:
+        self.assert_repair_requests("26.213.1101.0009", FAKE_CAMPAIGN="26213.1101.0009")
+
+    def test_repair_refuses_older_cask_build(self) -> None:
+        self.assert_repair_refuses(FAKE_CASK_BUILD="26.212.1029.0001")
+
+    def test_repair_refuses_when_cask_lookup_fails(self) -> None:
+        self.assert_repair_refuses(FAKE_CASK_BUILD="")
+
+    def test_repair_explicit_build_takes_precedence(self) -> None:
+        self.assert_repair_requests(
+            "26.145.0728.0010", "onedrive_repair 26145.0728.0010", FAKE_CAMPAIGN="26213.1101.0009"
+        )
+        self.assertFalse([call for call in self.call_log() if call.startswith("brew ")])
+
+    def test_guard_warns_about_rollback_without_blaming_a_cask(self) -> None:
+        result = self.run_wrapper("_onedrive_downgrade_guard", installed="26.139.0720")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("26.139.0720 is installed, but 26.213.1101 last ran", result.stderr)
+        self.assertIn("onedrive_repair", result.stderr)
+        self.assertNotIn("office", result.stderr.lower())
+
+    def test_guard_is_silent_for_current_build(self) -> None:
+        result = self.run_wrapper("_onedrive_downgrade_guard")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+    def test_guard_warns_when_recorded_app_is_missing(self) -> None:
+        result = self.run_wrapper("_onedrive_downgrade_guard", installed="")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("OneDrive.app is missing", result.stderr)
+        self.assertIn("onedrive_repair", result.stderr)
+
+    def test_guard_is_silent_when_app_and_cask_are_absent(self) -> None:
+        result = self.run_wrapper("_onedrive_downgrade_guard", installed="", FAKE_LIST_RC="1")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.assertIn("brew list --cask --versions onedrive", self.call_log())
+
+    def test_brew_cu_runs_guard_and_preserves_exit_code(self) -> None:
+        for code in (0, 23):
+            with self.subTest(code=code):
+                result = self.run_wrapper(
+                    "brew cu --include-mas -a", installed="", FAKE_BREW_RC=str(code)
+                )
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertIn("OneDrive.app is missing", result.stderr)
+                self.assertIn("brew cu --include-mas -a", self.call_log())
+
+    def test_brew_install_returns_its_own_exit_code(self) -> None:
+        cases = (
+            ("brew failure", {"FAKE_BREW_RC": "23"}, 23),
+            ("success with guard warning", {}, 0),
+            ("manifest failure", {"FAKE_BREWFILE_RC": "9"}, 9),
+        )
+        for name, env, expected in cases:
+            with self.subTest(name):
+                result = self.run_wrapper("brew install --cask fixture", installed="", **env)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertIn("OneDrive.app is missing", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -60,7 +60,6 @@ _normalize_openusage_brewfile() {
     fi
 }
 
-# The microsoft-office cask's suite installer bundles its own OneDrive.pkg, and
 # OneDrive refuses to open a sync database written by a build newer than itself.
 _onedrive_build_key() {
     printf '%s\n' "$1" | awk -F. '
@@ -110,9 +109,20 @@ _onedrive_last_run_build() {
     defaults read com.microsoft.OneDrive CampaignManagerVersionKey 2>/dev/null
 }
 
+_onedrive_cask_build() {
+    "$ORIGINAL_BREW" info --cask --json=v2 onedrive 2>/dev/null |
+        command jq -er '.casks[0].version' 2>/dev/null
+}
+
 _onedrive_downgrade_guard() {
     local installed last_run installed_key last_run_key
-    installed=$(_onedrive_installed_build) || return 0
+    if ! installed=$(_onedrive_installed_build); then
+        "$ORIGINAL_BREW" list --cask --versions onedrive >/dev/null 2>&1 || return 0
+        print -u2 "⚠️  OneDrive.app is missing, but Homebrew still lists the onedrive cask as installed."
+        print -u2 "    Files in the OneDrive folders will not sync until it is reinstalled. Repair with:"
+        print -u2 "        onedrive_repair"
+        return 1
+    fi
     last_run=$(_onedrive_last_run_build) || return 0
     [[ -n $installed && -n $last_run ]] || return 0
 
@@ -121,15 +131,14 @@ _onedrive_downgrade_guard() {
     [[ $installed_key < $last_run_key ]] || return 0
 
     print -u2 "⚠️  OneDrive was rolled back: $(_onedrive_dotted_build "$installed") is installed, but $(_onedrive_dotted_build "$last_run") last ran here."
-    print -u2 "    The microsoft-office cask bundles its own OneDrive component and overwrites the newer build."
     print -u2 "    OneDrive will refuse to open its sync database until it is at least as new again. Repair with:"
     print -u2 "        onedrive_repair"
     return 1
 }
 
-# Only CampaignManagerVersionKey carries the trailing revision the CDN URL needs.
+# The CDN URL needs the trailing revision, which qmlcache_* names omit.
 _onedrive_repair_target() {
-    local last_run campaign dotted
+    local last_run campaign dotted cask_build cask_key last_run_key
     local -a components
 
     last_run=$(_onedrive_last_run_build) || return 1
@@ -143,8 +152,16 @@ _onedrive_repair_target() {
 
     dotted=$(_onedrive_dotted_build "$last_run")
     components=(${(s:.:)dotted})
-    (( ${#components} >= 4 )) || return 1
-    print -r -- "$dotted"
+    if (( ${#components} >= 4 )); then
+        print -r -- "$dotted"
+        return 0
+    fi
+
+    cask_build=$(_onedrive_cask_build) || return 1
+    cask_key=$(_onedrive_build_key "$cask_build") || return 1
+    last_run_key=$(_onedrive_build_key "$last_run") || return 1
+    [[ $cask_key < $last_run_key ]] && return 1
+    print -r -- "$cask_build"
 }
 
 onedrive_repair() {
@@ -251,14 +268,18 @@ brew() {
                 "${ORIGINAL_BREW}" install "$@"
             fi
 
+            local install_status=$?
+
             # If brew command succeeded
-            if [ $? -eq 0 ]; then
+            if [ $install_status -eq 0 ]; then
                 update_brewfiles "install" "$*"
+                install_status=$?
             else
                 echo "Brew install failed, Brewfile not updated"
             fi
 
             _onedrive_downgrade_guard
+            return $install_status
             ;;
         "upgrade")
             "${ORIGINAL_BREW}" upgrade "$@"
@@ -266,6 +287,13 @@ brew() {
 
             _onedrive_downgrade_guard
             return $upgrade_status
+            ;;
+        "cu")
+            "${ORIGINAL_BREW}" cu "$@"
+            local cu_status=$?
+
+            _onedrive_downgrade_guard
+            return $cu_status
             ;;
         "tap"|"uninstall"|"purge"|"untap")
             # Execute the original brew command
