@@ -238,11 +238,31 @@
         mode: "0644"
         content: |
           # Managed by ansible/wsl-playbook.yml. Pin lives in .chezmoidata.yaml.
-          [tools]
-          "github:DeusData/codebase-memory-mcp" = "{{ codebase_memory_mcp_version }}"
+          [tools."github:DeusData/codebase-memory-mcp"]
+          version = "{{ codebase_memory_mcp_version }}"
+
+          [tools."github:DeusData/codebase-memory-mcp".platforms]
+          linux-x64 = { asset_pattern = "codebase-memory-mcp-linux-amd64-portable.tar.gz" }
+          linux-arm64 = { asset_pattern = "codebase-memory-mcp-linux-arm64-portable.tar.gz" }
 
     - name: Install mise tools from global config
       ansible.builtin.command: mise install -y
+
+    # mise 2026.12.18 and older apply changed asset options only with --force.
+    - name: Check that codebase-memory-mcp starts
+      ansible.builtin.command: mise exec -- codebase-memory-mcp --version
+      register: codebase_memory_mcp_probe
+      changed_when: false
+      failed_when: false
+
+    - name: Reinstall codebase-memory-mcp when it does not start
+      ansible.builtin.command: mise install --force github:DeusData/codebase-memory-mcp
+      when: codebase_memory_mcp_probe.rc != 0
+
+    - name: Verify reinstalled codebase-memory-mcp starts
+      ansible.builtin.command: mise exec -- codebase-memory-mcp --version
+      changed_when: false
+      when: codebase_memory_mcp_probe.rc != 0
 
     - name: Ensure Promptfoo runtime directory exists
       ansible.builtin.file:

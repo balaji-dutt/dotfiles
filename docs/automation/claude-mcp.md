@@ -128,7 +128,7 @@ version has one Renovate-managed source in `.chezmoidata.yaml`:
 | Platform | Binary source |
 | :--- | :--- |
 | macOS | shared pin rendered into `private_dot_config/mise/conf.d/96-codebase-memory-mcp.toml.tmpl` and installed by mise |
-| WSL2 | shared pin passed to Ansible, written as a mise fragment before `mise install` |
+| WSL2 | shared pin passed to Ansible, written as a mise fragment before `mise install`; the fragment selects the static portable archive because the standard Linux build can require a newer glibc than the distro ships |
 | Dev Container | shared pin rendered as `CBM_VERSION`; portable release archive installed to `/usr/local/bin` by `postCreate.sh` |
 | Native Windows | shared pin installed to `~/.local/codebase-memory-mcp.exe` by `run_after_install_codebase-memory-mcp.ps1.tmpl` |
 
