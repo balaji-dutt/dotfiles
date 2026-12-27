@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -477,6 +478,120 @@ class GitTemplateHookSyncTests(unittest.TestCase):
         self.assertEqual(return_code, 1)
         self.assertIn("ERROR: synchronizing hooks", errors)
         self.assertIn("failures=1", output)
+
+    def run_supervised(
+        self, *roots: Path, stalled: Path | None = None
+    ) -> tuple[int, str, str]:
+        real_command = hook_sync.root_command
+        real_sync_root = hook_sync.sync_root
+
+        def command(template_hooks_dir: Path, root: Path) -> list[str]:
+            if root == stalled:
+                return [sys.executable, "-c", "import time; time.sleep(60)"]
+            return real_command(template_hooks_dir, root)
+
+        def sync_root(template_hooks_dir: Path, root: Path, timeout: float) -> int:
+            return real_sync_root(
+                template_hooks_dir, root, 1 if root == stalled else timeout
+            )
+
+        arguments = ["--template-hooks-dir", str(self.template_hooks)]
+        arguments.extend(("--root-timeout", "60"))
+        for root in roots:
+            arguments.extend(("--repo-root", str(root)))
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+            mock.patch.object(hook_sync, "root_command", side_effect=command),
+            mock.patch.object(hook_sync, "sync_root", side_effect=sync_root),
+        ):
+            return_code = hook_sync.main(arguments)
+        return return_code, stdout.getvalue(), stderr.getvalue()
+
+    def test_stalled_root_is_skipped_and_later_roots_sync(self) -> None:
+        repo = self.init_repo()
+        stalled = self.base / "stalled"
+
+        with mock.patch.object(
+            hook_sync, "stop_child", wraps=hook_sync.stop_child
+        ) as stop:
+            return_code, output, errors = self.run_supervised(
+                stalled, self.repos, stalled=stalled
+            )
+
+        self.assertEqual(return_code, 0)
+        self.assertIn(f"INFO: scanning {stalled}", output)
+        self.assertIn(f"INFO: scanning {self.repos}", output)
+        self.assertIn(f"WARNING: skipping {stalled}: no response after 1s", errors)
+        self.assertNotIn("is still blocked", errors)
+        stop.assert_called_once()
+        self.assertIsNotNone(stop.call_args.args[0].returncode)
+        self.assertTrue((self.hooks_dir(repo) / "pre-commit").is_file())
+
+    def test_real_sync_error_fails_a_supervised_run(self) -> None:
+        broken = self.base / "broken"
+        broken.mkdir()
+        self.git(broken, "init", "--quiet")
+        hooks_dir = self.hooks_dir(broken)
+        for hook in hooks_dir.glob("*"):
+            hook.unlink()
+        if hooks_dir.exists():
+            hooks_dir.rmdir()
+        hooks_dir.write_text("not a directory", encoding="utf-8")
+        repo = self.init_repo()
+
+        return_code, _output, errors = self.run_supervised(broken, self.repos)
+
+        self.assertEqual(return_code, 1)
+        self.assertNotIn("skipping", errors)
+        self.assertTrue((self.hooks_dir(repo) / "pre-commit").is_file())
+
+    def test_unkillable_child_does_not_block_the_run(self) -> None:
+        child = mock.Mock(pid=4242)
+        child.wait.side_effect = subprocess.TimeoutExpired("scan", 1)
+        with (
+            mock.patch.object(hook_sync.subprocess, "Popen", return_value=child),
+            mock.patch.object(hook_sync.os, "killpg", create=True) as kill_group,
+            mock.patch.object(
+                hook_sync.signal, "SIGKILL", signal.SIGTERM, create=True
+            ),
+        ):
+            return_code, _output, errors = self.run_supervised(self.repos)
+
+        self.assertEqual(return_code, 0)
+        kill_group.assert_called_once_with(4242, signal.SIGTERM)
+        self.assertIn("process 4242 is still blocked", errors)
+        self.assertEqual(child.wait.call_count, 2)
+        for call in child.wait.call_args_list:
+            self.assertIsNotNone(call.kwargs["timeout"])
+
+    def test_interrupt_stops_the_active_child(self) -> None:
+        children: list[subprocess.Popen[bytes]] = []
+
+        class InterruptedPopen(subprocess.Popen):
+            def wait(self, timeout: float | None = None) -> int:
+                if self not in children:
+                    children.append(self)
+                    raise KeyboardInterrupt
+                return super().wait(timeout=timeout)
+
+        with mock.patch.object(hook_sync.subprocess, "Popen", InterruptedPopen):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_supervised(self.repos, stalled=self.repos)
+
+        self.assertEqual(len(children), 1)
+        self.assertIsNotNone(children[0].returncode)
+
+    def test_root_timeout_must_be_positive_and_finite(self) -> None:
+        for value in ("0", "-1", "inf", "nan", "soon"):
+            with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    hook_sync.parse_args(
+                        ["--template-hooks-dir", "hooks", "--root-timeout", value]
+                    )
+                self.assertEqual(raised.exception.code, 2)
 
 
 if __name__ == "__main__":

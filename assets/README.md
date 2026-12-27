@@ -393,6 +393,12 @@ python3 assets/git-template-hook-sync.py \
   --repo-root "$HOME/Documents/development"
 ```
 
+`--root-timeout SECONDS` scans each root in its own process and prints a summary
+per root. A root that does not finish in time, such as a stalled network mount,
+is skipped with a warning and does not fail the run. Synchronization errors in
+any root still exit 1. The POSIX apply hook passes `--root-timeout 60`; the
+Windows hook sets no limit.
+
 ### macOS / Linux / WSL2
 
 ```sh

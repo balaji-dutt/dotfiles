@@ -906,6 +906,7 @@ class PosixWrapperDispatchTests(unittest.TestCase):
                 "command": "python",
                 "args": [str(source / "assets" / "git-template-hook-sync.py"),
                          "--template-hooks-dir", f"{fixture.home}/.config/git/template/hooks",
+                         "--root-timeout", "60",
                          "--repo-root", str(working_tree),
                          "--repo-root", f"{fixture.home}/Documents/development",
                          "--repo-root", "/mnt/devdrive",

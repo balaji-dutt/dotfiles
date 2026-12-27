@@ -24,6 +24,7 @@ fi
 
 "$python_command" "$helper" \
   --template-hooks-dir "$template_hooks_dir" \
+  --root-timeout 60 \
   --repo-root "$repo_root" \
   --repo-root "$HOME/Documents/development" \
   --repo-root /mnt/devdrive \
