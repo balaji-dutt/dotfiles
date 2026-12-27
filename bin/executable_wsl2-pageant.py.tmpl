@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import fcntl
 import json
 import os
+import random
+import select
 import shlex
 import shutil
 import signal
@@ -23,6 +26,10 @@ RELAY = {{ printf "/mnt/c/Users/%s/%s" (get (get . "homelab" | default dict) "wi
 SOCKET = "/tmp/wsl2-ssh-agent/ssh-agent.sock"
 PIPE = "//./pipe/ssh-pageant"
 BUDGET = 15
+HEALTH_SECONDS = 2
+RETRY_SECONDS = 2
+MAX_MESSAGE = 256 * 1024
+CHUNK = 65536
 NETLINK_SOCK_DIAG = 4
 SOCK_DIAG_BY_FAMILY = 20
 NLMSG_ERROR = 2
@@ -134,14 +141,121 @@ def unix_listener_inodes(info, deadline: float) -> set[int]:
         raise Refused("socket diagnostic response exceeded its bounded scan")
 
 
+class ClientLeft(Exception):
+    pass
+
+
+class Bridge:
+    """Serve one agent client on stdin/stdout over its own Pageant pipe connection."""
+
+    def __init__(self, command: list[str], source: int, sink: int) -> None:
+        self.command, self.source, self.sink = command, source, sink
+        self.requests, self.replies = bytearray(), bytearray()
+        self.process: subprocess.Popen | None = None
+
+    @staticmethod
+    def take(buffer: bytearray) -> bytes | None:
+        if len(buffer) < 4:
+            return None
+        size = int.from_bytes(buffer[:4], "big")
+        if not 0 < size <= MAX_MESSAGE:
+            raise Refused("agent message has an invalid length")
+        if len(buffer) < 4 + size:
+            return None
+        frame = bytes(buffer[:4 + size])
+        del buffer[:4 + size]
+        return frame
+
+    def read_client(self) -> None:
+        data = os.read(self.source, CHUNK)
+        if not data:
+            raise ClientLeft
+        self.requests += data
+        if len(self.requests) > 2 * (4 + MAX_MESSAGE):
+            raise Refused("client sent requests without reading replies")
+
+    def attempt(self, request: bytes) -> bytes | None:
+        """Return the reply, or None when the pipe closed without sending any of it."""
+        if self.process is None:
+            self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.DEVNULL, bufsize=0)
+        try:
+            written = 0
+            while written < len(request):
+                written += self.process.stdin.write(request[written:])
+        except BrokenPipeError:
+            return None
+        pipe = self.process.stdout.fileno()
+        while True:
+            reply = self.take(self.replies)
+            if reply is not None:
+                return reply
+            ready, _, _ = select.select([pipe, self.source], [], [])
+            if self.source in ready:
+                self.read_client()
+            if pipe in ready:
+                data = os.read(pipe, CHUNK)
+                if not data:
+                    if self.replies:
+                        raise Refused("Pageant pipe closed during a reply")
+                    return None
+                self.replies += data
+
+    def exchange(self, request: bytes, *, retry: bool) -> bytes:
+        deadline = time.monotonic() + RETRY_SECONDS
+        while True:
+            reply = self.attempt(request)
+            if reply is not None:
+                return reply
+            self.stop()
+            if not retry or time.monotonic() >= deadline:
+                raise Refused("Pageant pipe closed before replying")
+            time.sleep(random.uniform(0.02, 0.1))
+
+    def stop(self) -> None:
+        process, self.process = self.process, None
+        if process is None:
+            return
+        process.stdin.close()
+        try:
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        process.stdout.close()
+
+    def serve(self) -> int:
+        first = True
+        try:
+            while True:
+                request = self.take(self.requests)
+                if request is None:
+                    self.read_client()
+                    continue
+                reply = self.exchange(request, retry=first)
+                first = False
+                while reply:
+                    reply = reply[os.write(self.sink, reply):]
+        except (ClientLeft, BrokenPipeError, ConnectionResetError):
+            return 0
+        except Refused as error:
+            print(f"wsl2-pageant: {error}", file=sys.stderr)
+            return 1
+        finally:
+            self.stop()
+
+
 class Relay:
     def __init__(self, socket: Path, executable: Path, env: dict[str, str]) -> None:
         self.socket, self.executable, self.env = socket, executable, dict(env)
+        self.helper = Path(env["HOME"]) / "bin/wsl2-pageant.py"
         self.deadline = time.monotonic() + BUDGET
         self.state = Path(env["HOME"]) / ".local/state/dotfiles/wsl2-pageant"
         self.record_path = self.state / "relay.json"
         self.socat = shutil.which("socat", path=env.get("PATH"))
         self.repaired = False
+        self.reason: str | None = None
+        self.refused = False
         try:
             self.boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
         except OSError:
@@ -168,23 +282,16 @@ class Relay:
             raise Refused(f"unsafe socket directory: {self.socket.parent}")
         return info
 
-    def healthy(self) -> bool:
-        ssh_add = shutil.which("ssh-add", path=self.env.get("PATH"))
-        if not ssh_add:
-            raise Refused("ssh-add is missing; install OpenSSH before using the relay")
-        if self.socket_info() is None:
-            return False
+    def ssh_add(self, command: list[str], deadline: float, data: bytes = b"") -> tuple[int, bytes, bytes] | None:
         env = {**self.env, "SSH_AUTH_SOCK": str(self.socket), "LC_ALL": "C"}
-        process = subprocess.Popen([ssh_add, "-l"], env=env, stdin=subprocess.DEVNULL,
+        process = subprocess.Popen(command, env=env, stdin=subprocess.PIPE,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    start_new_session=True)
         try:
-            output, errors = process.communicate(timeout=min(2, self.remaining()))
-            return (process.returncode == 0 or
-                    (process.returncode == 1 and not errors.strip()
-                     and output.strip() == b"The agent has no identities."))
+            output, errors = process.communicate(data, timeout=max(0, deadline - time.monotonic()))
+            return process.returncode, output, errors
         except subprocess.TimeoutExpired:
-            return False
+            return None
         finally:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
@@ -193,14 +300,36 @@ class Relay:
             try:
                 process.wait(timeout=min(1, self.remaining()))
             finally:
-                process.stdout.close()
-                process.stderr.close()
+                for stream in (process.stdin, process.stdout, process.stderr):
+                    with contextlib.suppress(BrokenPipeError):
+                        stream.close()
+
+    def healthy(self) -> bool:
+        self.reason, self.refused = None, False
+        ssh_add = shutil.which("ssh-add", path=self.env.get("PATH"))
+        if not ssh_add:
+            raise Refused("ssh-add is missing; install OpenSSH before using the relay")
+        if self.socket_info() is None:
+            return False
+        deadline = time.monotonic() + min(HEALTH_SECONDS, self.remaining())
+        listing = self.ssh_add([ssh_add, "-L"], deadline)
+        if listing is None:
+            return False
+        code, output, errors = listing
+        if code == 1 and not errors.strip() and output.strip() == b"The agent has no identities.":
+            return True
+        if code != 0 or not output.strip():
+            return False
+        signature = self.ssh_add([ssh_add, "-T", "/dev/stdin"], deadline, output.strip().splitlines()[0] + b"\n")
+        if signature is not None and signature[0] == 0:
+            return True
+        self.reason, self.refused = "cannot-sign", signature is not None
+        return False
 
     def command(self) -> list[str]:
         assert self.socat
-        executable = shlex.quote(str(self.executable))
-        return [self.socat, f"EXEC:{executable} -ei -s {PIPE}",
-                f"UNIX-LISTEN:{self.socket},unlink-close,fork,mode=600"]
+        return [self.socat, f"UNIX-LISTEN:{self.socket},unlink-close,fork,mode=600",
+                f"EXEC:{shlex.quote(str(self.helper))} --bridge"]
 
     def process_lifetime(self, pid: int) -> tuple[int, str] | None:
         self.remaining()
@@ -243,22 +372,26 @@ class Relay:
             raise Refused(f"relay PID {pid} lifetime changed during identity inspection")
         if not self.socat or binary != Path(self.socat).resolve():
             raise Refused(f"relay PID {pid} configured socat executable mismatch")
-        if len(argv) != 3 or argv[0] not in (self.socat, "socat") or not argv[1].startswith("EXEC:"):
+        legacy = len(argv) == 3 and argv[1].startswith("EXEC:")
+        if len(argv) != 3 or argv[0] not in (self.socat, "socat") or not (legacy or argv[2].startswith("EXEC:")):
             raise Refused(f"relay PID {pid} has different socket/relay arguments (argv shape mismatch)")
+        execute, listening = (argv[1], argv[2]) if legacy else (argv[2], argv[1])
         try:
-            execution = shlex.split(argv[1][5:])
+            execution = shlex.split(execute[5:])
         except ValueError as error:
             raise Refused(f"relay PID {pid} has invalid execution arguments (quoting mismatch)") from error
-        listen = self.command()[2]
-        if len(execution) != 4:
+        listen = self.command()[1]
+        expected = ([str(self.executable), "-ei", "-s", PIPE] if legacy else [str(self.helper), "--bridge"])
+        listens = (listen, listen.removesuffix(",mode=600")) if legacy else (listen,)
+        if len(execution) != len(expected):
             mismatch = "execution shape"
-        elif execution[0] != str(self.executable):
+        elif execution[0] != expected[0]:
             mismatch = "relay path"
-        elif execution[1:3] != ["-ei", "-s"]:
+        elif execution[1:3] != expected[1:3]:
             mismatch = "execution flags"
-        elif execution[3] != PIPE:
+        elif execution[3:] != expected[3:]:
             mismatch = "pipe"
-        elif argv[2] not in (listen, listen.removesuffix(",mode=600")):
+        elif listening not in listens:
             mismatch = "listen arguments"
         else:
             return {"pid": pid, "start": before[1], "socket": str(self.socket), "argv": argv, "boot": self.boot}
@@ -390,6 +523,8 @@ class Relay:
             return True
         if not self.socat or not os.access(self.executable, os.X_OK):
             raise Refused("socat or the configured npiperelay executable is missing")
+        if not os.access(self.helper, os.X_OK):
+            raise Refused(f"managed relay helper is missing: {self.helper}")
         if not self.socket.is_absolute() or any(character in str(self.socket) for character in ",\n\r\t "):
             raise Refused("relay socket must be an absolute path without whitespace or commas")
         secure_directory(self.state)
@@ -425,7 +560,8 @@ class Relay:
             self.record_path.unlink(missing_ok=True)
             if self.remaining() <= 5:
                 raise Refused("insufficient recovery budget to start and supervise the relay")
-            process = subprocess.Popen(self.command(), env=self.env, stdin=subprocess.DEVNULL,
+            # Windows programs cannot start from a working directory that was deleted.
+            process = subprocess.Popen(self.command(), cwd="/", env=self.env, stdin=subprocess.DEVNULL,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                        start_new_session=True)
             try:
@@ -439,7 +575,11 @@ class Relay:
                     if self.healthy():
                         self.repaired = True
                         return True
+                    if self.refused:
+                        return False
                     time.sleep(min(0.1, self.remaining()))
+                if self.reason:
+                    return False
                 raise Refused("relay did not become healthy within the recovery budget")
             except BaseException:
                 if process.poll() is None:
@@ -456,12 +596,16 @@ def main(argv: list[str] | None = None) -> int:
     operation = parser.add_mutually_exclusive_group(required=True)
     for name in ("check", "ensure", "reset"):
         operation.add_argument("--" + name, action="store_true")
+    operation.add_argument("--bridge", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    if args.bridge:
+        return Bridge([RELAY, "-ei", "-s", PIPE], sys.stdin.fileno(), sys.stdout.fileno()).serve()
     env = dict(os.environ)
     socket = Path(env.get("WSL2_PAGEANT_SSH_AUTH_SOCK", SOCKET))
     result = {"socket": str(socket), "healthy": False, "repaired": False, "generation": None}
     code = 1
+    relay = None
     try:
         if not eligible(env) or env.get("SSH_AUTH_SOCK", str(socket)) != str(socket):
             result["detail"] = "not a local WSL2 Pageant socket; no action"
@@ -476,6 +620,9 @@ def main(argv: list[str] | None = None) -> int:
             code = 0 if healthy else 1
     except (Refused, OSError, ValueError) as error:
         result["detail"] = str(error)
+    if relay is not None and relay.reason:
+        result["reason"] = relay.reason
+        result.setdefault("detail", "agent lists keys but could not sign")
     if args.json:
         print(json.dumps(result, sort_keys=True))
     elif code:

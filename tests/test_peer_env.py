@@ -1015,6 +1015,44 @@ class AgentPreflightTests(unittest.TestCase):
                 if skipped:
                     self.assertEqual(env["SSH_AUTH_SOCK"], "/another/agent")
 
+    def test_agent_that_cannot_sign_is_repaired_once_and_named(self) -> None:
+        write_executable(self.helper, f"#!{sys.executable}\n"
+                         "import json, pathlib, sys\n"
+                         f"with pathlib.Path({str(self.log)!r}).open('a') as handle: handle.write(sys.argv[1] + '\\n')\n"
+                         "print(json.dumps({'socket': '/fixture/pageant.sock', 'healthy': False, 'repaired': False, "
+                         "'generation': None, 'reason': 'cannot-sign', 'detail': 'agent lists keys but could not sign'}))\n"
+                         "sys.exit(1)\n")
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            _, agent = self.preflight()
+        self.assertEqual(self.log.read_text().splitlines(), ["--check", "--ensure"])
+        self.assertEqual(agent["reason"], "cannot-sign")
+        self.assertIn("agent lists keys but could not sign", errors.getvalue())
+
+    def test_unsignable_agent_bypasses_cache_and_explains_only_auth_and_timeouts(self) -> None:
+        config = MODULE.load_config(self.fixture.env)
+        peers = MODULE.remote_peers(config)
+        def result(status, detail):
+            return MODULE.ProbeResult("auth", "auth", "linux", status, detail, None, None, 0)
+        agent = {"healthy": False, "generation": None, "reason": "cannot-sign"}
+        MODULE.save_cache(config, {peer.name: result("reachable", "cached") for peer in peers},
+                          self.fixture.env, time.time(), {"healthy": True, "generation": "old"})
+        cases = (
+            (result("auth-failed", "Permission denied (publickey)"), "auth-failed",
+             "local agent could not sign; Permission denied (publickey)"),
+            (MODULE.classify(config.peers["auth"], None, True, 3.0, 3), "auth-failed",
+             "local agent could not sign; timeout after 3s"),
+            (result("unreachable", "No route to host"), "unreachable", "No route to host"),
+            (result("reachable", "key file"), "reachable", "key file"),
+        )
+        for probed, status, detail in cases:
+            with self.subTest(detail=detail), \
+                 mock.patch.object(MODULE, "probe_all", return_value={peer.name: probed for peer in peers}) as probe:
+                values, from_cache, _ = MODULE.resolve_probe(
+                    config, peers, self.fixture.env, fresh=False, ttl=300, connect_timeout=None, agent=agent)
+                probe.assert_called_once()
+                self.assertFalse(from_cache)
+                self.assertEqual((values["auth"].status, values["auth"].detail), (status, detail))
+
     def test_config_and_non_wsl_preflight_do_not_invoke_helper(self) -> None:
         self.stub()
         with contextlib.redirect_stdout(io.StringIO()):

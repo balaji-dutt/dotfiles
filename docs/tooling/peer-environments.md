@@ -263,12 +263,26 @@ Before the client's `probe`, `audit`, or `test`, a selected unhealthy Pageant
 socket gets at most one `--ensure` restart within a 15-second operation budget.
 An unset `SSH_AUTH_SOCK` selects the configured socket only in peer-env's
 child environment. A different selected agent, another OS, a container, or a
-healthy agent with no loaded keys is not reset. Health requires `ssh-add -l`
-to exit 0, or exit 1 with exactly `The agent has no identities.` on stdout
-and no stderr, checked in the C locale. Communication failures are unhealthy
-even when they exit 1; identity output is not logged. `--no-agent-repair`
-disables the restart. Neither client nor server sources shell rc files;
-incoming `serve` and `config` do not repair.
+healthy agent with no loaded keys is not reset. Health requires `ssh-add -L`
+to list keys and `ssh-add -T` to get a signature from the first one, within
+2 seconds in total. An agent with no keys is healthy only when `ssh-add -L`
+exits 1 with exactly `The agent has no identities.` on stdout and no stderr,
+checked in the C locale. Communication failures are unhealthy even when they
+exit 1; identity output is not logged. When listing works and signing does not,
+the JSON result carries `"reason": "cannot-sign"`. If signing still fails after
+the restart, the new relay stays running until the next repair, because the
+cause is then on Windows: Pageant, `wsl-ssh-pageant`, or the key.
+`--no-agent-repair` disables the restart. Neither client nor server sources
+shell rc files; incoming `serve` and `config` do not repair.
+
+The relay is `socat` listening on the socket and starting
+`wsl2-pageant.py --bridge` for each client. Every client gets its own
+`npiperelay` process and pipe connection, because the agent protocol carries no
+request identifiers and a shared connection delivers replies to the wrong
+client. `npiperelay` exits when all pipe instances are busy, so the bridge keeps
+the first request and resends it for up to 2 seconds if the pipe closes without
+replying; it never resends a later one. A client that disconnects ends its
+bridge and `npiperelay`.
 
 Repair is serialized with a private lock and rechecks health after acquiring
 it. An owned legacy socket directory with group/world write permission (such
@@ -279,9 +293,12 @@ Linux socket diagnostics match the selected socket's filesystem device and
 inode, not just its pathname. Identically named sockets in other WSL distros
 and unlinked listeners do not select another relay. Only a unique visible
 same-user socat listener with the exact socket/relay arguments is stopped,
-using a verified PID/start time and Linux pidfd. Legacy plain, single-quoted,
-or double-quoted relay paths and the listen form with or without `mode=600`
-are accepted; other arguments are refused.
+using a verified PID/start time and Linux pidfd. Legacy relays, which name
+`EXEC:npiperelay` before the listener and share one pipe connection, are
+recognized with plain, single-quoted, or double-quoted relay paths and with or
+without `mode=600`; other arguments are refused. A legacy relay that passes the
+health check keeps running, so run `sset` once after deploying the helper to
+replace it.
 
 Private PID records are validated before use. Prior-boot records, absent or
 zombie processes, and different process start times are obsolete; the helper
@@ -424,7 +441,8 @@ mtime. `--fresh` bypasses the cache, `--ttl` changes the lifetime. `audit`,
 `test`, and `clean` consult the same versioned cache. A verified local relay
 repair or healthy socket generation change refreshes cached `auth-failed`
 peers once before publication, without reprobes of unrelated unreachable
-peers or retries of validation. Older cache formats are ignored. SSH
+peers or retries of validation. An agent that still cannot sign after repair
+bypasses the cache. Older cache formats are ignored. SSH
 connections reuse a control socket under
 `/tmp/peer-env-<uid>/` for two minutes; that directory is created mode 0700,
 and multiplexing is skipped when the directory is not private to the user or
@@ -460,7 +478,7 @@ owns both machines.
 | `reachable` | Identity exchanged through the forced command; tools present. | none; run the commands | none |
 | `reachable (unrestricted)` | Identity exchanged, but through an ordinary key. | `not verified on <platform>: peer unreachable (unrestricted key)` | Install the restricted key, or set `allow_unrestricted` knowingly. |
 | `unreachable` | Connect timeout, refused, no route, or host-key failure. | `not verified on <platform>: peer unreachable` | Wake the machine or accept its host key. |
-| `auth-failed` | ssh exited 255 with `Permission denied`. | `not verified on <platform>: peer unreachable` | Fix `identity_file` or the `authorized_keys` line; see [SSH setup](#ssh-setup). |
+| `auth-failed` | ssh exited 255 with `Permission denied`, or the detail starts with `local agent could not sign` because authentication failed or timed out while the WSL2 agent listed keys but did not sign. | `not verified on <platform>: peer unreachable` | For `local agent could not sign`, check Pageant and `wsl-ssh-pageant` on Windows. Otherwise fix `identity_file` or the `authorized_keys` line; see [SSH setup](#ssh-setup). |
 | `serve-missing` | The connection worked but no identity line came back. | `not verified on <platform>: peer unreachable` | The peer checkout lacks `assets/peer-env` or is behind `main`; pull it there. |
 | `protocol-mismatch` | The peer speaks a different `peer-env/N` or lacks `run-lifecycle-v1`. | `not verified on <platform>: peer unreachable` | Land the change and update the peer's installed `main` server first. |
 | `platform-mismatch` | The peer reports a different platform than configured. | `not verified on <platform>: peer unreachable` | Fix the config entry. |
@@ -795,7 +813,8 @@ covers target changes, escapes, unsafe ownership, symlinked leaves, and
 ref-only reconciliation. That is offline coverage of the server code; it does
 not show that a deployed peer accepts its own layout, which needs the owner's
 deployment and a separate peer rerun. `tests/test_wsl2_pageant.py` renders the
-managed helper and uses disposable sockets and mocked process records;
+managed helper and uses disposable sockets and mocked process records, plus a
+real `socat` with a stand-in for `npiperelay` where `socat` is installed;
 `tests/test_shell_startup.py` checks shared shell dispatch and
 `tests/test_test_runner.py` verifies independent step-group signal shutdown.
 Live WSL2/Pageant named-pipe IPC is unverified, tracked as planned coverage
