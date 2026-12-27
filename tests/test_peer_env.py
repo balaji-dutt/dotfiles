@@ -44,6 +44,12 @@ UNAME = {
 }
 REPO_REL = "Documents/development/dotfiles"
 
+
+def process_table() -> list[tuple[int, int, str, str]]:
+    result = subprocess.run(["ps", "-axo", "pid=,pgid=,stat=,lstart="], capture_output=True, text=True, check=True)
+    return [(int(fields[0]), int(fields[1]), fields[2], fields[3])
+            for line in result.stdout.splitlines() if len(fields := line.split(None, 3)) == 4]
+
 FAKE_SSH = f"""#!{sys.executable}
 import json, os, pathlib, subprocess, sys, time
 state = json.loads(pathlib.Path(os.environ["FAKE_SSH_STATE"]).read_text(encoding="utf-8"))
@@ -534,7 +540,8 @@ class LifecycleTests(unittest.TestCase):
                 sha = self.publish(slug)
                 server = self.server()
                 command = server.root / "assets" / "cz-audit.sh"
-                write_executable(command, f"#!/bin/sh\nmkdir -p .cz-audit\necho {signum} > .cz-audit/signal\necho $$ > .cz-audit/child.pid\nsleep 30\n")
+                write_executable(command, f"#!/bin/sh\nmkdir -p .cz-audit\necho {signum} > .cz-audit/signal\n"
+                                          "echo $$ > .cz-audit/child.tmp && mv .cz-audit/child.tmp .cz-audit/child.pid\nsleep 30\n")
                 env = {**server.environ, "PATH": str(Path(self.fixture.ssh_state["peer-host"]["bin"])) + os.pathsep + server.env["PATH"]}
                 child_pid = self.fixture.peer_worktree("peer", slug) / ".cz-audit" / "child.pid"
                 self.fixture.peer_git("peer", "config", "user.name", "Test")
@@ -552,16 +559,49 @@ class LifecycleTests(unittest.TestCase):
                         time.sleep(0.05)
                     self.assertTrue(child_pid.exists(), "owned audit child did not start")
                     pid = int(child_pid.read_text())
+                    started = {row[0]: row[3] for row in process_table()}[pid]
                     process.send_signal(signum)
                     _, errors = process.communicate(timeout=15)
                     self.assertEqual(process.returncode, 128 + signum, errors)
                     self.assert_removed(slug)
-                    state = subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True)
-                    self.assertTrue(state.returncode or state.stdout.lstrip().startswith("Z"))
+                    rows = process_table()
+                    survivors = [row for row in rows if row[1] == pid and not row[2].startswith("Z")]
+                    # POSIX never reissues a PID that names a live process group, so a reissued leader means the group is gone.
+                    reissued = any(row[0] == pid and row[3] != started for row in rows)
+                    self.assertTrue(reissued or not survivors, survivors)
                 finally:
                     if process.poll() is None:
                         process.terminate()
                         process.communicate(timeout=15)
+
+    def test_signal_while_spawning_still_stops_owned_child(self) -> None:
+        server = self.server()
+        sha = self.publish()
+        script = write_executable(self.fixture.root / "spawned.sh", "#!/bin/sh\nsleep 30\n")
+        real_popen = subprocess.Popen
+        spawned = []
+
+        def spawn(argv, *args, **kwargs):
+            process = real_popen(argv, *args, **kwargs)
+            if argv == [str(script)]:
+                spawned.append(process)
+                os.kill(os.getpid(), signal.SIGTERM)
+            return process
+
+        try:
+            with mock.patch.object(server, "exec_commands", return_value=([[str(script)]], False)), \
+                 mock.patch.object(MODULE.subprocess, "Popen", side_effect=spawn), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                result = server.run(["manual", sha, "30", "cleanup", "audit", "tracked.txt"])
+            self.assertEqual(result, 128 + signal.SIGTERM)
+            self.assertEqual(len(spawned), 1)
+            self.assertFalse(MODULE.group_alive(spawned[0].pid, server.env), "owned child survived the run")
+            self.assert_removed("manual")
+        finally:
+            for process in spawned:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=5)
 
     def test_forced_runner_shutdown_retains_unverified_worktree(self) -> None:
         server = self.server()

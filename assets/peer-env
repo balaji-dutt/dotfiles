@@ -1534,6 +1534,8 @@ class Serve:
         self.deadline: float | None = None
         self.diagnostics: Diagnostics | None = None
         self.children_stopped = True
+        self.spawning = False
+        self.deferred_signal: int | None = None
 
     def log(self, verb: str, args: list[str], code: int, started: float) -> None:
         try:
@@ -1783,6 +1785,9 @@ class Serve:
             def cancelled(signum, frame):
                 for sig in previous:
                     signal.signal(sig, signal.SIG_IGN)
+                if self.spawning:
+                    self.deferred_signal = signum
+                    return
                 raise RunCancelled(signum)
 
             for sig in CANCEL_SIGNALS:
@@ -1853,6 +1858,7 @@ class Serve:
                 finally:
                     self.deadline = None
                     self.diagnostics = None
+                    self.deferred_signal = None
                     for sig, handler in previous.items():
                         signal.signal(sig, handler)
         return code
@@ -1932,19 +1938,29 @@ class Serve:
                 emit("peer execution deadline exceeded")
                 return EXIT_TIMEOUT
             return EXIT_FAILED if code == 0 and scan.saw_error else code
-        process = subprocess.Popen(
-            command,
-            cwd=cwd,
-            env=self.env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+        self.spawning = True
+        try:
+            process = subprocess.Popen(
+                command,
+                cwd=cwd,
+                env=self.env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except BaseException:
+            self.spawning = False
+            if self.deferred_signal is not None:
+                raise RunCancelled(self.deferred_signal)
+            raise
         self.children_stopped = False
         timed_out = False
         forced_kill = False
         try:
+            self.spawning = False
+            if self.deferred_signal is not None:
+                raise RunCancelled(self.deferred_signal)
             assert process.stdout is not None
             with selectors.DefaultSelector() as selector:
                 selector.register(process.stdout, selectors.EVENT_READ)

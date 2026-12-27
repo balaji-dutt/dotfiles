@@ -989,7 +989,7 @@
           {
             "id": "failure-lifecycle-deadline-and-cancellation",
             "kind": "failure",
-            "description": "Use one aggregate execution deadline, stop owned children on cooperative cancellation, clean preparation failures, and report incomplete cleanup without masking the primary failure or retrying validation.",
+            "description": "Use one aggregate execution deadline, stop owned children on cooperative cancellation (including a signal that arrives while the child is starting), clean preparation failures, and report incomplete cleanup without masking the primary failure or retrying validation.",
             "status": "covered"
           },
           {
