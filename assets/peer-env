@@ -42,7 +42,7 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Callable
 
@@ -121,6 +121,7 @@ SNAPSHOT_IDENTITY = {
     "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
     "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
 }
+PROBE_TIMEOUT_DETAIL = "timeout after"
 AUTH_FAILURE_RE = re.compile(r"Permission denied|publickey|Too many authentication failures")
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -651,7 +652,7 @@ def classify(
         )
 
     if timed_out or result is None:
-        return make("unreachable", f"timeout after {connect_timeout}s")
+        return make("unreachable", f"{PROBE_TIMEOUT_DETAIL} {connect_timeout}s")
     stderr_first = next((line for line in result.stderr.splitlines() if line.strip()), "")
     if result.returncode == 255:
         if AUTH_FAILURE_RE.search(result.stderr):
@@ -805,6 +806,14 @@ def save_cache(
     os.replace(handle.name, path)
 
 
+def attribute_to_agent(result: ProbeResult) -> ProbeResult:
+    """Name an agent that cannot sign as the cause of a failure it can explain."""
+    if result.status != "auth-failed" and not (
+            result.status == "unreachable" and result.detail.startswith(PROBE_TIMEOUT_DETAIL)):
+        return result
+    return replace(result, status="auth-failed", detail=f"local agent could not sign; {result.detail}")
+
+
 def resolve_probe(
     config: Config,
     peers: list[Peer],
@@ -816,7 +825,8 @@ def resolve_probe(
     agent: dict | None = None,
 ) -> tuple[dict[str, ProbeResult], bool, float]:
     wanted = {peer.name for peer in peers}
-    if not fresh:
+    cannot_sign = (agent or {}).get("reason") == "cannot-sign"
+    if not fresh and not cannot_sign:
         cached = load_cache(config, environ, ttl)
         if cached is not None and wanted <= set(cached[0]):
             if agent and agent.get("healthy") and agent.get("generation") and (
@@ -832,6 +842,8 @@ def resolve_probe(
     all_remote = remote_peers(config)
     checked_at = time.time()
     results = probe_all(all_remote, environ, connect_timeout)
+    if cannot_sign:
+        results = {name: attribute_to_agent(result) for name, result in results.items()}
     save_cache(config, results, environ, checked_at, agent)
     return {name: results[name] for name in sorted(wanted)}, False, checked_at
 
@@ -1053,7 +1065,7 @@ def agent_preflight(args: argparse.Namespace, environ) -> tuple[dict[str, str], 
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True, timeout=16)
         payload = json.loads(result.stdout)
-        return {key: payload[key] for key in ("socket", "healthy", "repaired", "generation", "skipped", "detail")
+        return {key: payload[key] for key in ("socket", "healthy", "repaired", "generation", "skipped", "detail", "reason")
                 if key in payload}
 
     try:
