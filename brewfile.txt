@@ -82,8 +82,11 @@ cask "dash"
 cask "espanso"
 # Web browser
 cask "firefox"
+# Consolas with Powerline status line symbols
 cask "font-consolas-for-powerline"
+# JetBrains Mono patched with Nerd Fonts developer icons
 cask "font-jetbrains-mono-nerd-font"
+# Source Code Pro patched with Nerd Fonts developer icons
 cask "font-sauce-code-pro-nerd-font"
 # Web browser
 cask "google-chrome"
@@ -105,6 +108,8 @@ cask "notebooks"
 cask "notion"
 # Knowledge base that works on top of a local folder of plain text Markdown files
 cask "obsidian"
+# Cloud storage client
+cask "onedrive"
 # AI usage tracker for Cursor, Claude Code, Codex, Copilot and more
 cask "openusage"
 # Replacement for Docker Desktop
