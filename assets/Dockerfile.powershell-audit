@@ -1,3 +1,6 @@
-FROM mcr.microsoft.com/powershell:lts-ubuntu-22.04
+FROM mcr.microsoft.com/dotnet/sdk:10.0
 
 LABEL image_retention=retain
+# The arm64 SDK image ships an x86-64 executable at $PSHOME/pwsh.
+RUN pwsh -NoLogo -NoProfile -NonInteractive -Command \
+    '$ErrorActionPreference = "Stop"; ln -sf /usr/share/powershell/pwsh "$PSHOME/pwsh"; & "$PSHOME/pwsh" -NoProfile -Command "exit 0"; exit $LASTEXITCODE'

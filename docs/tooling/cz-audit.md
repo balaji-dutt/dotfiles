@@ -205,14 +205,15 @@ If local tooling is unavailable, `cz-audit` can use containerized fallbacks wher
 - ShellCheck uses `koalaman/shellcheck:stable`. Docker/Podman may pull this
   public image on demand; it is not a retained local derivative.
 - PowerShell parsing uses `local/powershell-audit:lts`, built from
-  `assets/Dockerfile.powershell-audit` and
-  `mcr.microsoft.com/powershell:lts-ubuntu-22.04`.
+  `assets/Dockerfile.powershell-audit` and the multi-arch
+  `mcr.microsoft.com/dotnet/sdk:10.0`, which bundles PowerShell 7.6.
 - Ansible syntax and lint use `local/ansible-syntax:repo`, built from
   `assets/Dockerfile.ansible-syntax` with the repository root as build context.
 
 The audit scripts inspect each local image before fallback use and build it when
-absent. They emit `INFO:` before a build because it can pull a base image or
-dependencies. A build failure follows the requesting check's enforcement:
+absent; they do not rebuild an existing image after its Dockerfile changes. They
+emit `INFO:` before a build because it can pull a base image or dependencies. A
+build failure follows the requesting check's enforcement:
 PowerShell parsing and Ansible syntax fail; ansible-lint alone remains advisory
 unless strict mode is enabled.
 
