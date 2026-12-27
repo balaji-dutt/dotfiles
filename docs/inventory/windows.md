@@ -163,15 +163,19 @@ twenty-one rendered hook targets:
 | `windows-release-sync.ps1` | `run_after_windows-release-sync.ps1.tmpl` | after | Install the newest release asset for each entry in the local `release-sync.json` into a versioned folder behind a `current` junction; no-op without the config ([contract](../tooling/release-sync.md)) |
 | `windows-bootstrap.ps1` | `run_onchange_after_windows-bootstrap.ps1.tmpl` | onchange, after | Reconcile selected user PATH entries and PowerShell profile loading |
 | `windows-sync.ps1` | `run_after_windows-sync.ps1.tmpl` | after | Render or copy the sync outputs documented above |
-| `windows-zz-register-startup-tasks.ps1` | `run_after_windows-zz-register-startup-tasks.ps1.tmpl` | after | Register `Start-WslSshPageant` at logon, with a Startup-folder fallback |
+| `windows-zz-register-startup-tasks.ps1` | `run_after_windows-zz-register-startup-tasks.ps1.tmpl` | after | Register `Start-WslSshPageant` at logon, or write a Startup-folder entry when no enabled task exists and registration is denied |
 | `zz-configure-codebase-memory-mcp.ps1` | `run_after_zz-configure-codebase-memory-mcp.ps1.tmpl` | after | Reconcile and verify cache-local CBM auto-index configuration |
 | `zz-prune-codebase-memory-mcp.ps1` | `run_after_zz-prune-codebase-memory-mcp.ps1.tmpl` | after | Prune absent-root CBM indexes through the shared Python helper |
 
 The browser-policy hook imports registry files only when the feature is enabled.
 A non-elevated apply skips the import with a command for running it separately
-as administrator. The startup hook prefers a per-user scheduled task and writes
-`Start-WslSshPageant.vbs` to the Startup folder only when task registration is
-denied.
+as administrator. The startup hook keeps one Pageant logon entry and prefers the
+scheduled task. When a non-elevated apply cannot replace an enabled task, the
+hook keeps that task and removes the Startup-folder entry, and warns when the
+task's command is out of date. It writes `Start-WslSshPageant.vbs` to the
+Startup folder only when registration is denied and the task is missing or
+disabled. An elevated apply registers or re-enables the task and removes the
+Startup-folder entry.
 
 ## codebase-memory-mcp
 

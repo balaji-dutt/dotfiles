@@ -86,14 +86,28 @@ function Invoke-StartupTaskRegistration(
   }
 
   $task = New-StartupTaskDefinition -TargetScript $ScriptPath -CurrentUser $CurrentUser
+  $existingTask = Get-StartupTask -Name $taskName
   try {
-    Register-StartupTask -Name $taskName -Task $task -Force:([bool](Get-StartupTask -Name $taskName))
+    Register-StartupTask -Name $taskName -Task $task -Force:([bool]$existingTask)
     Remove-StartupFallback -StartupDir $StartupDir
   } catch {
     $message = $_.Exception.Message
     $fqid = $_.FullyQualifiedErrorId
     if ($message -match "Access is denied" -or $fqid -match "0x80070005") {
+      if ($existingTask -and $existingTask.State -ne "Disabled") {
+        Remove-StartupFallback -StartupDir $StartupDir
+        $existingAction = @($existingTask.Actions)[0]
+        $desiredAction = @($task.Actions)[0]
+        if ($existingAction.Execute -ne $desiredAction.Execute -or $existingAction.Arguments -ne $desiredAction.Arguments) {
+          Write-Warning "Scheduled Task '$taskName' is out of date and may not start Pageant at logon. Run 'chezmoi apply' elevated to update it."
+        }
+        return
+      }
+
       Write-Warning "Access denied registering Scheduled Task '$taskName'."
+      if ($existingTask) {
+        Write-Warning "Scheduled Task '$taskName' is disabled. Run 'chezmoi apply' elevated to re-enable it."
+      }
       Write-Warning "Creating Startup folder entry as fallback."
       Write-StartupVbs -TargetScript $ScriptPath -StartupDir $StartupDir
       return
