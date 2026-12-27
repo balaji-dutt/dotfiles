@@ -301,12 +301,14 @@ No CI cache is configured. `linux-fast` setup requires network access to
 nodejs.org and GitHub release assets (including download redirects); the tests
 themselves require no credentials, production Beads database, or live network.
 
-The fast lane has 33 registered steps. Further admissions
-require representative hosted timing within a provisional 75-second whole-job
-target and a combined namespace forecast of at most 320 compute minutes per
-month, including the separate Renovate runner. This reserves 80 of the shared
-400 minutes. Setup and retries count toward the budget; local container timing
-does not establish hosted performance. The hard job timeout remains 10 minutes.
+The fast lane has 47 registered steps. Across 18 hosted `linux-fast` jobs from
+2026-11-25 to 2026-12-27 the whole job, setup included, took 146 to 161 seconds
+(median about 152). Further admissions require representative hosted timing
+within a provisional 180-second whole-job target and a combined namespace
+forecast of at most 320 compute minutes per month, including the separate
+Renovate runner. This reserves 80 of the shared 400 minutes. Setup and retries
+count toward the budget; local container timing does not establish hosted
+performance. The hard job timeout remains 10 minutes.
 
 ## GitHub mirror matrix (advisory)
 

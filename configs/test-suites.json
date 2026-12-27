@@ -39,6 +39,10 @@
       "command": "{python}",
       "probe": ["{python}", "{repo}/tests/support/powershell.py", "probe-fixture"]
     },
+    "pwsh-audit-fixture": {
+      "command": "{python}",
+      "probe": ["{python}", "{repo}/tests/support/powershell.py", "probe-audit-fixture"]
+    },
     "windows-python-interop": {
       "command": "py.exe",
       "probe": ["py.exe", "-3", "-c", "import sys; raise SystemExit(sys.platform != 'win32')"]
@@ -117,7 +121,8 @@
       "id": "audit-tools-powershell",
       "suites": ["platform"],
       "argv": ["{python}", "-m", "unittest", "tests.test_cz_audit.CzAuditPowerShellTests"],
-      "covers": ["tests/test_cz_audit.py"]
+      "covers": ["tests/test_cz_audit.py"],
+      "requires": ["pwsh-audit-fixture"]
     },
     {
       "id": "automation-provenance",
@@ -670,8 +675,7 @@
       "argv": ["{python}", "-m", "unittest", "-v", "tests.test_repo_ops"],
       "covers": ["tests/test_repo_ops.py"],
       "platforms": ["macos", "wsl2"],
-      "requires": ["bash"],
-      "serial": true
+      "requires": ["bash"]
     },
     {
       "id": "resolve-python3",
@@ -740,8 +744,7 @@
       "suites": ["fast"],
       "argv": ["{python}", "-m", "unittest", "-v", "tests.test_test_runner"],
       "covers": ["tests/test_test_runner.py"],
-      "requires": ["git"],
-      "serial": true
+      "requires": ["git"]
     },
     {
       "id": "test-selection",

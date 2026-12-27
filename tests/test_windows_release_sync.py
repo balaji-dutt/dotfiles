@@ -186,10 +186,15 @@ class WindowsReleaseSyncTests(unittest.TestCase):
     def state(self) -> dict[str, object]:
         return json.loads(self.state_path.read_text(encoding="utf-8-sig"))
 
-    def assert_current(self, tag: str) -> None:
+    def current_target(self) -> Path:
+        # A session started by Windows sshd cannot traverse a link a non-administrator made; reading it works.
         current = self.dest / "current"
         self.assertTrue(is_reparse_point(current), "current is not a junction")
-        self.assertEqual(current.resolve(), (self.dest / "releases" / tag).resolve())
+        target = Path(os.readlink(current).removeprefix("\\\\?\\"))
+        return target if target.is_absolute() else current.parent / target
+
+    def assert_current(self, tag: str) -> None:
+        self.assertEqual(self.current_target().resolve(), (self.dest / "releases" / tag).resolve())
 
     def test_absent_config_is_a_silent_no_op(self) -> None:
         result = self.run_hook()
@@ -212,7 +217,7 @@ class WindowsReleaseSyncTests(unittest.TestCase):
 
         self.assertIn("installed v1.1.0", result.stdout)
         self.assert_current("v1.1.0")
-        self.assertEqual((self.dest / "current" / "tool.exe").read_bytes(), b"v1.1.0-tool")
+        self.assertEqual((self.current_target() / "tool.exe").read_bytes(), b"v1.1.0-tool")
         self.assertEqual((self.dest / "user-data.txt").read_text(encoding="utf-8"), "user data")
         self.assertEqual((self.dest / "output" / "result.bin").read_text(encoding="utf-8"), "output")
         state = self.state()
@@ -482,7 +487,7 @@ class WindowsReleaseSyncTests(unittest.TestCase):
         self.run_hook(DOTFILES_RELEASE_SYNC_FORCE="1")
 
         self.assert_current("v1.0.0")
-        self.assertEqual((self.dest / "current" / "tool.exe").read_bytes(), b"second")
+        self.assertEqual((self.current_target() / "tool.exe").read_bytes(), b"second")
         self.assertEqual(
             sorted(path.name for path in (self.dest / "releases").iterdir()),
             ["v1.0.0"],
@@ -498,7 +503,7 @@ class WindowsReleaseSyncTests(unittest.TestCase):
 
         self.assertIn("failed verification", result.stdout)
         self.assert_current("v1.0.0")
-        self.assertEqual((self.dest / "current" / "tool.exe").read_bytes(), b"first")
+        self.assertEqual((self.current_target() / "tool.exe").read_bytes(), b"first")
         self.assertEqual(sorted(path.name for path in (self.dest / "releases").iterdir()), ["v1.0.0"])
 
     def test_post_install_defers_then_records_success_without_network(self) -> None:

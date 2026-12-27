@@ -260,12 +260,6 @@ class RepoOpsTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return result.stdout.strip()
 
-            def title():
-                result = run_tmux("display-message", "-p", "-t", "repo-ops-check",
-                                  titles_format)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                return result.stdout.strip()
-
             started = run_tmux("new-session", "-d", "-s", "repo-ops-check", "-n", "idle",
                                "bash --noprofile --norc -i")
             self.assertEqual(started.returncode, 0, started.stderr)
@@ -285,26 +279,15 @@ class RepoOpsTests(unittest.TestCase):
                 self.assertIn("fill=colour239", option(style))
             self.assertIn("colour214", option("window-status-current-style"))
 
-            for _ in range(20):
-                current = run_tmux("display-message", "-p", "-t", "repo-ops-check",
-                                   "#{pane_current_command}").stdout.strip()
-                if current == "bash":
-                    break
-                time.sleep(0.05)
-            self.assertEqual(current, "bash")
-            self.assertEqual(title(), "repo-ops: idle")
+            self.wait_for_format(run_tmux, "repo-ops-check", titles_format, "repo-ops: idle")
 
             running = run_tmux("new-window", "-d", "-t", "repo-ops-check", "-n", "running", "sleep 60")
             self.assertEqual(running.returncode, 0, running.stderr)
             selected = run_tmux("select-window", "-t", "repo-ops-check:running")
             self.assertEqual(selected.returncode, 0, selected.stderr)
-            for _ in range(20):
-                if title() == "repo-ops: running | sleep":
-                    break
-                time.sleep(0.05)
-            self.assertEqual(title(), "repo-ops: running | sleep")
+            self.wait_for_format(run_tmux, "repo-ops-check", titles_format, "repo-ops: running | sleep")
             self.assertEqual(run_tmux("select-window", "-t", "repo-ops-check:idle").returncode, 0)
-            self.assertEqual(title(), "repo-ops: idle")
+            self.wait_for_format(run_tmux, "repo-ops-check", titles_format, "repo-ops: idle")
 
             unnamed = run_tmux("new-window", "-dP", "-F", "#{window_id}",
                                "-t", "repo-ops-check", "bash --noprofile --norc -i")
@@ -312,7 +295,8 @@ class RepoOpsTests(unittest.TestCase):
             self.assertEqual(run_tmux("select-window", "-t", unnamed.stdout.strip()).returncode, 0)
             window = run_tmux("display-message", "-p", "-t", "repo-ops-check", "#{window_name}")
             self.assertEqual(window.returncode, 0, window.stderr)
-            self.assertEqual(title(), f"repo-ops: {window.stdout.strip()}")
+            self.wait_for_format(run_tmux, "repo-ops-check", titles_format,
+                                 f"repo-ops: {window.stdout.strip()}")
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("tmux"), "requires tmux on POSIX")
     def test_attached_foreground_status_and_title(self):

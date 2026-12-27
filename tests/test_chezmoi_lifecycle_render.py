@@ -13,16 +13,42 @@ from tests.support.chezmoi_render import (
     render_template,
     template_paths,
 )
-from tests.support.powershell import parse_powershell, powershell_parser_command
+from tests.support.powershell import PARSER_UNAVAILABLE, parse_powershell, powershell_parser_command
+
+CANDIDATES = REPO_ROOT / "configs" / "automation-candidates.txt"
+
+
+def registered_lifecycle_templates() -> set[str]:
+    registered = set()
+    for line in CANDIDATES.read_text(encoding="utf-8").splitlines():
+        relative, _, tags = line.partition("\t")
+        if relative.startswith(".chezmoiscripts/") and "chezmoi-lifecycle" in tags.split(","):
+            registered.add(relative)
+    return registered
 
 
 @unittest.skipUnless(CHEZMOI, "chezmoi is required")
 class LifecycleRenderMatrixTests(unittest.TestCase):
     def test_inventory_includes_every_lifecycle_template(self) -> None:
-        lifecycle = tuple((REPO_ROOT / ".chezmoiscripts").glob("*.tmpl"))
-        self.assertEqual(len(lifecycle), 52)
-        self.assertEqual(sum(path.name.endswith(".ps1.tmpl") for path in lifecycle), 20)
-        self.assertEqual(sum(path.name.endswith(".sh.tmpl") for path in lifecycle), 32)
+        on_disk = {
+            path.relative_to(REPO_ROOT).as_posix()
+            for path in (REPO_ROOT / ".chezmoiscripts").glob("*.tmpl")
+        }
+        registered = registered_lifecycle_templates()
+        self.assertTrue(registered, f"{CANDIDATES.name} lists no chezmoi-lifecycle templates")
+        unregistered = sorted(on_disk - registered)
+        missing = sorted(registered - on_disk)
+        self.assertFalse(
+            unregistered or missing,
+            f"lifecycle templates on disk and {CANDIDATES.name} disagree; "
+            f"unregistered: {unregistered}; registered but missing: {missing}. "
+            "Review the change, then run "
+            "python3 assets/check-automation-test-inventory.py --update-candidates",
+        )
+        shells = {name for name in on_disk if name.endswith((".ps1.tmpl", ".sh.tmpl"))}
+        self.assertEqual(shells, on_disk, f"neither PowerShell nor POSIX shell: {sorted(on_disk - shells)}")
+        rendered = {path.relative_to(REPO_ROOT).as_posix() for path in template_paths()}
+        self.assertLessEqual(on_disk, rendered, f"missing from the render matrix: {sorted(on_disk - rendered)}")
 
     def test_all_sources_render_for_each_fixture(self) -> None:
         matrix = render_matrix()
@@ -63,6 +89,11 @@ class LifecycleRenderMatrixTests(unittest.TestCase):
         for platform in ("linux", "macos", "windows"):
             self.assertEqual(matrix[(platform, wsl_gitignore)], b"")
         self.assertIn(b"cp /fixture/source/", matrix[("wsl2", wsl_gitignore)])
+
+        release_sync = ".chezmoiscripts/run_after_windows-release-sync.ps1.tmpl"
+        for platform in ("linux", "macos", "wsl2"):
+            self.assertEqual(matrix[(platform, release_sync)], b"")
+        self.assertIn(b"$ReleaseSyncSchemaVersion", matrix[("windows", release_sync)])
 
         windows_prune = ".chezmoiscripts/run_after_zz-prune-codebase-memory-mcp.ps1.tmpl"
         for platform in ("linux", "macos", "wsl2"):
@@ -118,12 +149,8 @@ class LifecyclePowerShellSyntaxTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
-        if powershell_parser_command(
-            REPO_ROOT,
-            "probe",
-            provision_container=False,
-        ) is None:
-            raise unittest.SkipTest("PowerShell parser is unavailable")
+        if powershell_parser_command(REPO_ROOT, "probe") is None:
+            raise unittest.SkipTest(PARSER_UNAVAILABLE)
 
     def test_rendered_powershell_sources_parse(self) -> None:
         for (platform, relative), content in render_matrix().items():
@@ -142,7 +169,7 @@ class LifecyclePowerShellSyntaxTests(unittest.TestCase):
     def test_private_chezmoi_function_forwards_config_and_arguments(self) -> None:
         relative = "private_dot_config/powershell/aliases.ps1.tmpl"
         source = render_template(relative, "windows")
-        resolved = powershell_parser_command(REPO_ROOT, relative, provision_container=False)
+        resolved = powershell_parser_command(REPO_ROOT, relative)
         self.assertIsNotNone(resolved)
         command, env = resolved
         script = (

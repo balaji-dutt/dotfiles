@@ -306,7 +306,9 @@ candidate's diagnostic.
 Static parsing stays separate from behavioral execution. When no runtime
 resolves, parser-only checks may use the retained
 `local/powershell-audit:lts` Docker or Podman image built from
-`assets/Dockerfile.powershell-audit`. Parser success provides AST evidence only;
+`assets/Dockerfile.powershell-audit`. They never build it: without the image the
+`powershell-parser` probe fails and the parser tests skip with the build
+command's location. Parser success provides AST evidence only;
 neither retained image satisfies the native `pwsh` or `pester` capabilities.
 The native Pester probe accepts installed Pester
 3.4 or newer, and the shared launcher selects the compatible Pester 3 or 5
@@ -339,12 +341,19 @@ profile, and FFPWA Pester fixtures. Both images carry `image_retention=retain`.
 | :--- | :--- |
 | `pwsh-container` | `probe-container`: execute the retained audit image, independently of native PowerShell |
 | `pwsh-fixture` | `probe-fixture`: prefer native PowerShell, otherwise execute the retained test image |
+| `pwsh-audit-fixture` | `probe-audit-fixture`: prefer native PowerShell, otherwise execute the retained audit image |
 | `pester-fixture` | `probe-pester-fixture`: native PowerShell with Pester >=3.4, otherwise the retained test image |
 
 Run probes with `python3 tests/support/powershell.py <probe>`. Missing images or
 unusable engines produce skips with build guidance; execution failures after
 backend selection fail the test. `fast` requires none of these capabilities.
 Fixture routes exclude WSL Windows interop and print their selected backend.
+
+A step declares a fixture capability only when every case in it needs the
+backend. `agent-attestation` and `opencode-v1-holds` declare none: only
+`PowerShellCommitWrapperTests` and `WindowsHoldTests` use it, and those classes
+skip on their own, so a step-level requirement would also skip the Node, render,
+and macOS hold cases.
 
 `python3 -B -m unittest tests.test_agent_attestation` also runs staged PowerShell
 commit-wrapper lifecycle fixtures through this backend, independently of Node.

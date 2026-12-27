@@ -324,8 +324,8 @@ Run everything from inside the checkout.
 | Command | What it does | Exit |
 | :--- | :--- | :--- |
 | `./assets/peer-env probe [--json] [--fresh] [--ttl S] [--connect-timeout S] [--no-agent-repair]` | Perform local relay preflight, then probe every other-platform peer concurrently. | 0 when a peer is usable (reachable, and restricted unless `allow_unrestricted`), 3 when none is, 2 on a config error |
-| `./assets/peer-env audit all <path>... [--timeout S] [--keep-worktree\|--rm] [--tracked-only] [--fresh] [--ttl S] [--no-agent-repair]` | Snapshot, publish, run all path audits within one budget, archive diagnostics, then remove the owned worktree/ref. | the first non-zero check exit, 1 for an `ERROR:` line or cleanup failure after success, or 124 on deadline exhaustion |
-| `./assets/peer-env test all [suite] [--require-capabilities] [--step ID]... [--jobs N] [--timeout S] [--keep-worktree\|--rm] [--tracked-only] [--fresh] [--ttl S] [--no-agent-repair]` | Same lifecycle with `./assets/run-tests.sh <suite>`; `suite` defaults to `fast`. `--step` and `--jobs` are forwarded to the runner; a peer whose server does not advertise `test-selection-v1` is skipped with a `report "..."` line. | the runner's exit code, 1 for cleanup failure after success, or 124 on deadline exhaustion |
+| `./assets/peer-env audit all <path>... [--timeout S] [--keep-worktree\|--rm] [--tracked-only] [--concurrent\|--sequential] [--fresh] [--ttl S] [--no-agent-repair]` | Snapshot, publish, run all path audits within one budget, archive diagnostics, then remove the owned worktree/ref. | the first non-zero check exit, 1 for an `ERROR:` line or cleanup failure after success, or 124 on deadline exhaustion |
+| `./assets/peer-env test all [suite] [--require-capabilities] [--step ID]... [--jobs N] [--timeout S] [--keep-worktree\|--rm] [--tracked-only] [--concurrent\|--sequential] [--fresh] [--ttl S] [--no-agent-repair]` | Same lifecycle with `./assets/run-tests.sh <suite>`; `suite` defaults to `fast`. `--step` and `--jobs` are forwarded to the runner; a peer whose server does not advertise `test-selection-v1` is skipped with a `report "..."` line. | the runner's exit code, 1 for cleanup failure after success, or 124 on deadline exhaustion |
 | `./assets/peer-env clean all [--timeout S] [--fresh] [--ttl S]` | Remove proven owned, quiescent helper worktrees and namespace refs under per-slug locks; delete the local probe cache. | 0, or 1 when a peer's clean failed or was busy (peer `serve clean` returns 75 for busy slugs, 1 for a mixture of refused and busy slugs) |
 | `./assets/peer-env config [--json]` | Show the resolved configuration and which entry is "self". | 0, or 2 with the validation error |
 
@@ -338,6 +338,19 @@ ran. Client messages are prefixed `peer-env:`; peer messages
 root on POSIX: the permission allow rules match that form, and absolute paths or
 `cd ... &&` prefixes prompt in Claude Code. On native Windows use the Python
 invocation above, including the executable PowerShell form emitted by the audit.
+
+From a POSIX client, peers run at once; `--sequential` runs them one after
+another instead. A native Windows client runs them one after another and
+refuses `--concurrent` with exit 2. In a concurrent run, a peer's remote stdout
+and stderr are held back together and printed whole on stdout under a
+`== <peer> ==` header when that peer finishes, followed by its
+`peer-env: <peer>: ok` or `exit N` line; the `publishing` and `running` lines
+appear as they happen. An interrupt stops every running peer, prints what each
+produced so far, and requests cleanup on each. A sequential run, or any run
+with a single target, streams output live without headers. In either mode, a
+peer that cannot be published to or reached mid-run reports its own exit code
+and the other peers still run; the command exits with the first non-zero code
+in configuration order.
 
 ```text
 $ ./assets/peer-env probe
@@ -393,9 +406,10 @@ does not suspend the peer's monotonic deadline. A silent SSH disconnect remains
 bounded by that independent peer deadline; cooperative interrupts and broken
 streams enter shutdown and cleanup. Validation is never automatically retried.
 
-The terminal tool must outlive these helper phases. Allow at least 1500000 ms
-(25 minutes) for one peer with the default execution budget, or
-`(180 + n * (T + 420)) * 1000` ms for `n` peers and execution budget `T` seconds.
+The terminal tool must outlive these helper phases. Allow at least
+`(600 + T) * 1000` ms for execution budget `T` seconds, 1500000 ms (25 minutes)
+with the default budget, however many peers run. With `--sequential`, or from a
+native Windows client, allow `(180 + n * (T + 420)) * 1000` ms for `n` peers.
 Use the harness's supported background mechanism if it cannot supply that
 budget, or report the limitation before starting. A terminal's 120-second cap
 is neither the helper's 900-second deadline nor SSH's 120-second idle
