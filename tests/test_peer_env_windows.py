@@ -192,6 +192,14 @@ class WindowsClientTests(unittest.TestCase):
         probe.assert_not_called()
         self.assertIn("--concurrent is not supported", stderr.getvalue())
 
+    def test_runs_default_to_sequential(self):
+        self.assertEqual(MODULE.peer_mode(None), "sequential")
+        self.assertEqual(MODULE.peer_mode("sequential"), "sequential")
+        self.configure()
+        with mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch.object(MODULE, "select_peers", return_value=[]):
+            self.assertEqual(MODULE.main(["test", "all", "fast", "--no-agent-repair"]), 3)
+
     def test_windows_selects_all_wsl_and_macos_peers(self):
         config = self.configure()
         self.assertEqual(config.self_platform, "windows")

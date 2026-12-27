@@ -1126,14 +1126,19 @@ def cmd_probe(args: argparse.Namespace, environ: dict[str, str] | os._Environ[st
     return EXIT_OK if usable else EXIT_UNREACHABLE
 
 
+def peer_mode(requested: str | None) -> str:
+    if requested == "concurrent" and os.name == "nt":
+        raise ConfigError("--concurrent is not supported from a native Windows client")
+    return requested or ("sequential" if os.name == "nt" else "concurrent")
+
+
 def _run_on_peers(
     args: argparse.Namespace,
     environ: dict[str, str] | os._Environ[str],
     build_request: Callable[[argparse.Namespace], list[str]],
     needs: tuple[str, ...] = (),
 ) -> int:
-    if args.concurrent and os.name == "nt":
-        raise ConfigError("--concurrent is not supported from a native Windows client")
+    mode = peer_mode(args.mode)
     config = load_config(environ)
     environ, agent = agent_preflight(args, environ)
     peers = select_peers(config, args.peer)
@@ -1181,7 +1186,10 @@ def _run_on_peers(
         LOCAL_DEADLINE.reset(token)
     command = build_request(args)
     run = PeerRun(root, sha, slug, command, args, environ)
-    codes = run.concurrently(targets) if args.concurrent else [run.attempt(peer) for peer in targets]
+    if mode == "concurrent" and len(targets) > 1:
+        codes = run.concurrently(targets)
+    else:
+        codes = [run.attempt(peer) for peer in targets]
     return next((code for code in codes if code != EXIT_OK), EXIT_OK)
 
 
@@ -2176,8 +2184,12 @@ def add_run_flags(parser: argparse.ArgumentParser) -> None:
     retention.add_argument("--rm", action="store_true", help="compatibility alias for default cleanup")
     retention.add_argument("--keep-worktree", action="store_true", help="retain the worktree and ref for debugging")
     parser.add_argument("--tracked-only", action="store_true", help="snapshot tracked files only")
-    parser.add_argument("--concurrent", action="store_true",
-                        help="run all peers at once; each peer's output prints whole when it finishes")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--concurrent", dest="mode", action="store_const", const="concurrent",
+                      help="run all peers at once and print each peer's output whole when it finishes "
+                           "(default except on a native Windows client)")
+    mode.add_argument("--sequential", dest="mode", action="store_const", const="sequential",
+                      help="run peers one after another with live output (default on a native Windows client)")
 
 
 def build_parser() -> argparse.ArgumentParser:

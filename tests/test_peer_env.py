@@ -127,6 +127,11 @@ case "$mode" in
       sleep 0.1
     done
     echo "rendezvous home=$HOME" ;;
+  alone)
+    meeting=$(cat rendezvous.txt); : > "$meeting/$$"; sleep 0.5
+    count=$(ls "$meeting" | wc -l); rm "$meeting/$$"
+    [ "$count" -eq 1 ] || { echo "ERROR: peers overlapped" >&2; exit 9; }
+    echo "alone home=$HOME" ;;
   error) echo "ERROR: stub failure for $2" >&2; exit 0 ;;
   exit7) exit 7 ;;
 esac
@@ -1435,30 +1440,52 @@ class RunTests(unittest.TestCase):
         self.assertEqual(fixture.run("audit", "alpha", "tracked.txt", "--fresh").returncode, 3)
 
     def test_concurrent_peers_overlap_and_print_whole_blocks(self) -> None:
+        self.assertEqual(MODULE.peer_mode(None), "concurrent")
+        for flags in ([], ["--concurrent"]):
+            with self.subTest(flags=flags):
+                fixture = self.fixture(beta={"mode": "restricted", "platform": OTHER_PLATFORMS[1]})
+                meeting = fixture.root / "meeting"
+                meeting.mkdir()
+                (fixture.local / "stub-mode.txt").write_text("rendezvous\n", encoding="utf-8")
+                (fixture.local / "rendezvous.txt").write_text(f"{meeting}\n", encoding="utf-8")
+                result = fixture.run("audit", "all", "tracked.txt", *flags)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("alpha: ok", result.stderr)
+                self.assertIn("beta: ok", result.stderr)
+                blocks = dict(re.findall(r"^== (\w+) ==\n(.*?)(?=^== |\Z)", result.stdout, re.M | re.S))
+                self.assertEqual(sorted(blocks), ["alpha", "beta"])
+                for name, other in (("alpha", "beta"), ("beta", "alpha")):
+                    with self.subTest(peer=name):
+                        self.assertIn(f"rendezvous home={fixture.peer_homes[name]}\n", blocks[name])
+                        self.assertIn("INFO: stub audit ok check tracked.txt", blocks[name])
+                        self.assertNotIn(str(fixture.peer_homes[other]), blocks[name])
+                        self.assertFalse(fixture.peer_worktree(name).exists())
+
+    def test_sequential_and_single_peer_runs_stream_live(self) -> None:
         fixture = self.fixture(beta={"mode": "restricted", "platform": OTHER_PLATFORMS[1]})
         meeting = fixture.root / "meeting"
         meeting.mkdir()
-        (fixture.local / "stub-mode.txt").write_text("rendezvous\n", encoding="utf-8")
+        (fixture.local / "stub-mode.txt").write_text("alone\n", encoding="utf-8")
         (fixture.local / "rendezvous.txt").write_text(f"{meeting}\n", encoding="utf-8")
-        result = fixture.run("audit", "all", "tracked.txt", "--concurrent")
+        result = fixture.run("audit", "all", "tracked.txt", "--sequential")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("alpha: ok", result.stderr)
-        self.assertIn("beta: ok", result.stderr)
-        blocks = dict(re.findall(r"^== (\w+) ==\n(.*?)(?=^== |\Z)", result.stdout, re.M | re.S))
-        self.assertEqual(sorted(blocks), ["alpha", "beta"])
-        for name, other in (("alpha", "beta"), ("beta", "alpha")):
-            with self.subTest(peer=name):
-                self.assertIn(f"rendezvous home={fixture.peer_homes[name]}\n", blocks[name])
-                self.assertIn("INFO: stub audit ok check tracked.txt", blocks[name])
-                self.assertNotIn(str(fixture.peer_homes[other]), blocks[name])
-                self.assertFalse(fixture.peer_worktree(name).exists())
+        self.assertNotIn("== ", result.stdout)
+        homes = re.findall(r"^alone home=(.*)$", result.stdout, re.M)
+        self.assertEqual(homes, [str(fixture.peer_homes["alpha"]), str(fixture.peer_homes["beta"])])
+        single = fixture.run("audit", "alpha", "tracked.txt")
+        self.assertEqual(single.returncode, 0, single.stdout + single.stderr)
+        self.assertNotIn("== ", single.stdout)
+        self.assertIn(f"alone home={fixture.peer_homes['alpha']}\n", single.stdout)
+        both = fixture.run("audit", "all", "tracked.txt", "--sequential", "--concurrent")
+        self.assertEqual(both.returncode, 2)
+        self.assertIn("not allowed with argument", both.stderr)
 
     def test_interrupt_stops_every_concurrent_peer_and_requests_cleanup(self) -> None:
         fixture = self.fixture(beta={"mode": "restricted", "platform": OTHER_PLATFORMS[1]})
         (fixture.local / "stub-mode.txt").write_text("slow\n", encoding="utf-8")
         started = time.monotonic()
         process = subprocess.Popen(
-            [str(fixture.local / "assets" / "peer-env"), "audit", "all", "tracked.txt", "--concurrent"],
+            [str(fixture.local / "assets" / "peer-env"), "audit", "all", "tracked.txt"],
             cwd=fixture.local, env=fixture.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         self.addCleanup(lambda: process.poll() is None and process.kill())
@@ -1481,7 +1508,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(removes, {"alpha-host", "beta-host"})
 
     def test_one_peer_failing_to_publish_does_not_skip_the_rest(self) -> None:
-        for flags in ([], ["--concurrent"]):
+        for flags in ([], ["--sequential"]):
             with self.subTest(flags=flags):
                 fixture = self.fixture(beta={"mode": "restricted", "platform": OTHER_PLATFORMS[1]})
                 self.assertEqual(fixture.run("probe").returncode, 0)

@@ -270,9 +270,11 @@ and serving checklists.
   failure, preserving private diagnostics separately. `--keep-worktree` is
   for explicit debugging; `--rm` remains a cleanup alias. Report incomplete
   cleanup; do not delete a retained worktree whose child shutdown is unverified.
-- Give the terminal tool at least `1500000` ms (25 minutes) for one peer with
-  the default 900-second execution budget. For `n` peers and execution budget
-  `T` seconds, allow at least `(180 + n * (T + 420)) * 1000` ms. If the harness
+- Give the terminal tool at least `1500000` ms (25 minutes) with the default
+  900-second execution budget; peers run concurrently, so this holds for any
+  number of them. For execution budget `T` seconds, allow at least
+  `(600 + T) * 1000` ms. With `--sequential`, or from a native Windows client,
+  allow `(180 + n * (T + 420)) * 1000` ms for `n` peers. If the harness
   cannot provide that budget, use its supported background mechanism or
   report the limitation before launching. A terminal's 120-second limit is
   not a peer execution timeout; do not rerun validation to compensate for it.

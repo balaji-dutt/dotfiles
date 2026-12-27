@@ -977,13 +977,13 @@
           {
             "id": "failure-concurrent-interrupt-stops-and-cleans-every-peer",
             "kind": "failure",
-            "description": "On interrupt during a --concurrent run, stop every running peer's transport, print its partial output, request cleanup on each, and exit 130 without waiting for the remote runs.",
+            "description": "On interrupt during a concurrent run, stop every running peer's transport, print its partial output, request cleanup on each, and exit 130 without waiting for the remote runs.",
             "status": "covered"
           },
           {
             "id": "failure-concurrent-refused-on-native-windows-client",
             "kind": "failure",
-            "description": "A native Windows client refuses --concurrent with exit 2 before probing or contacting any peer.",
+            "description": "A native Windows client runs peers sequentially by default and refuses --concurrent with exit 2 before probing or contacting any peer.",
             "status": "covered"
           },
           {
@@ -995,7 +995,7 @@
           {
             "id": "failure-one-peer-error-does-not-skip-others",
             "kind": "failure",
-            "description": "When publishing to or running on one peer raises, report that peer's exit code and continue with the remaining peers in both sequential and --concurrent runs; the overall exit code is the first non-zero code in peer order.",
+            "description": "When publishing to or running on one peer raises, report that peer's exit code and continue with the remaining peers in both sequential and concurrent runs; the overall exit code is the first non-zero code in peer order.",
             "status": "covered"
           },
           {
@@ -1085,13 +1085,19 @@
           {
             "id": "success-concurrent-peers-whole-output",
             "kind": "success",
-            "description": "With --concurrent, run every peer at once and print each peer's output whole under its own header when it finishes.",
+            "description": "By default on POSIX clients, or with --concurrent, run every peer at once and print each peer's output whole under its own header when it finishes.",
             "status": "covered"
           },
           {
             "id": "success-probe-bounded-and-cached",
             "kind": "success",
             "description": "Probe every other-platform peer concurrently with BatchMode and a connect timeout, cache results for the TTL, and honour --fresh and --ttl.",
+            "status": "covered"
+          },
+          {
+            "id": "success-sequential-and-single-peer-stream-live",
+            "kind": "success",
+            "description": "With --sequential, or when only one peer is selected, run peers one after another and stream each peer's output live without per-peer headers; --sequential and --concurrent are mutually exclusive.",
             "status": "covered"
           },
           {
