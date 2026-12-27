@@ -332,10 +332,26 @@ docker build -f assets/Dockerfile.powershell-audit -t local/powershell-audit:lts
 docker build -f assets/Dockerfile.powershell-tests -t local/powershell-tests:lts .
 ```
 
-The audit image has no Git and supports the audit and OpenCode hold fixtures.
-The optional test image adds Git, Python 3, and AllUsers Pester **5.7.1** for
-the Beads sync, Beads dispatch, installer, host-plugin refresh, OpenCode
-profile, and FFPWA Pester fixtures. Both images carry `image_retention=retain`.
+Both Dockerfiles start from `mcr.microsoft.com/dotnet/sdk:10.0`, which bundles
+PowerShell 7.6 and is published for amd64 and arm64, so each host builds its own
+architecture. An existing image is never rebuilt automatically: rerun the builds
+after a Dockerfile change. On Apple silicon both images must report `arm64`:
+
+```sh
+docker image inspect --format '{{.Architecture}}' local/powershell-audit:lts local/powershell-tests:lts
+```
+
+An amd64 image runs there under Rosetta emulation. With amd64 images,
+`beads-helpers-powershell` and `opencode-v1-holds` failed intermittently on an
+arm64 Mac in December 2026, mostly under `--jobs 4`. The failures no longer
+reproduced after OrbStack and Rosetta updates. The cause was not established, and
+neither the updates nor emulation is known to be responsible.
+
+The audit image supports the audit and OpenCode hold fixtures.
+The optional test image includes Git and adds Python 3 and AllUsers Pester
+**5.7.1** for the Beads sync, Beads dispatch, installer, host-plugin refresh,
+OpenCode profile, and FFPWA Pester fixtures. Both images carry
+`image_retention=retain`.
 
 | Capability | Probe and meaning |
 | :--- | :--- |

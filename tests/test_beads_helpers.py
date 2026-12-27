@@ -1112,6 +1112,13 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
             path_keys=('HOME', 'USERPROFILE', 'BD_TEST_LOG'),
         )
 
+    def read_calls(self, result: subprocess.CompletedProcess[str]) -> list[str]:
+        self.assertTrue(
+            self.log.exists(),
+            f"calls.log was not written (rc={result.returncode}):\n{result.stdout}{result.stderr}",
+        )
+        return self.log.read_text(encoding="utf-8").splitlines()
+
     def run_direct(self, *args: str) -> subprocess.CompletedProcess[str]:
         encoded_args = self.encode_arguments(args)
         command = (
@@ -1127,7 +1134,7 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
         result = self.run_wrapper("dolt", "push")
         self.assertEqual(result.returncode, 19, result.stderr)
         self.assertIn("redirecting", result.stderr)
-        self.assertEqual(self.log.read_text(encoding="utf-8").splitlines(), ["sync:push"])
+        self.assertEqual(self.read_calls(result), ["sync:push"])
 
     def test_rejection_and_passthrough(self) -> None:
         result = self.run_wrapper("dolt", "pull", "--force")
@@ -1137,13 +1144,13 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
 
         result = self.run_wrapper("dolt", "status")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.log.read_text(encoding="utf-8").splitlines(), ["native:dolt status"])
+        self.assertEqual(self.read_calls(result), ["native:dolt status"])
 
     def test_direct_native_resolution_bypasses_the_wrapper(self) -> None:
         result = self.run_direct("dolt", "push")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("redirecting", result.stderr)
-        self.assertEqual(self.log.read_text(encoding="utf-8").splitlines(), ["native:dolt push"])
+        self.assertEqual(self.read_calls(result), ["native:dolt push"])
 
     def test_mutation_snapshot_preserves_native_exit_and_arguments(self) -> None:
         self.env["BD_TEST_SYNC_EXIT"] = "27"
@@ -1151,7 +1158,7 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("automatic Beads JSONL snapshot failed", result.stderr)
         self.assertEqual(
-            self.log.read_text(encoding="utf-8").splitlines(),
+            self.read_calls(result),
             ["native:create No owner", "sync:snapshot"],
         )
 
@@ -1159,7 +1166,7 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
         result = self.run_direct("update", "dots-1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            self.log.read_text(encoding="utf-8").splitlines(),
+            self.read_calls(result),
             ["native:update dots-1"],
         )
 
@@ -1179,7 +1186,7 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
 
         result = self.run_wrapper("sync", "--help")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.log.read_text(encoding="utf-8").splitlines(), ["native:sync --help"])
+        self.assertEqual(self.read_calls(result), ["native:sync --help"])
 
         self.env["BD_TEST_SYNC_EXIT"] = "0"
         for args in (
@@ -1193,7 +1200,7 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
                 result = self.run_wrapper(*args)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(
-                    self.log.read_text(encoding="utf-8").splitlines(),
+                    self.read_calls(result),
                     [f"native:{' '.join(args)}", "sync:snapshot"],
                 )
 
@@ -1211,9 +1218,7 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
         )
         result = self.run_command(encoded)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            self.log.read_text(encoding="utf-8").splitlines(), ["adopt:1", "after:"]
-        )
+        self.assertEqual(self.read_calls(result), ["adopt:1", "after:"])
 
     def test_directory_selectors_and_other_repo_passthrough(self) -> None:
         for selector in (("-C", str(self.repo)), (f"--directory={self.repo}",)):
@@ -1222,7 +1227,7 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
                 result = self.run_wrapper(*selector, "dolt", "pull")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(
-                    self.log.read_text(encoding="utf-8").splitlines(),
+                    self.read_calls(result),
                     ["sync:pull"],
                 )
 
@@ -1230,7 +1235,7 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
         result = self.run_wrapper("-C", str(self.other_repo), "dolt", "push")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            self.log.read_text(encoding="utf-8").splitlines(),
+            self.read_calls(result),
             [f"native:-C {self.backend.path(self.temp, self.other_repo)} dolt push"],
         )
 
