@@ -32,6 +32,19 @@ token. Brewfile regeneration also preserves the formula's explicit
 `link: true` setting; it does not restore the entry after the formula is
 uninstalled.
 
+On macOS, `brew install`, `brew upgrade`, and `brew cu` also check OneDrive, and
+so does `brew-update-all`. They warn when the installed build is older than the
+last one that ran, because OneDrive cannot open a sync database written by a
+newer build. They also warn when `OneDrive.app` is missing while Homebrew still
+lists the `onedrive` cask as installed. The warning does not change the exit
+code.
+
+`onedrive_repair` reinstalls OneDrive from Microsoft's CDN after checking the
+package signature and asking for confirmation. It selects the last build that
+ran, or the `onedrive` cask's build when the exact version is unknown and the
+cask is not older. Pass a version to override that choice, for example
+`onedrive_repair 26.145.0728.0010`.
+
 ## Safety Notes
 
 - Review auto-generated commits before pushing.

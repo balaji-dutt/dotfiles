@@ -711,7 +711,7 @@
       "argv": ["{python}", "-m", "unittest", "tests.test_shell_startup"],
       "covers": ["tests/test_shell_startup.py"],
       "platforms": ["linux", "macos", "wsl2"],
-      "requires": ["bash", "chezmoi", "zsh"]
+      "requires": ["bash", "chezmoi", "jq", "zsh"]
     },
     {
       "id": "statusline-sync-provenance",
