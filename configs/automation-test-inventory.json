@@ -314,6 +314,12 @@
         "test_paths": ["tests/test_beads_upgrade_rehearsal.py"],
         "behavior_requirements": [
           {
+            "id": "failure-migration-errors-fail",
+            "kind": "failure",
+            "description": "Fail the run when the copy does not open for any reason other than the consent refusal, when bd migrate schema or bd migrate fails, and when the recorded version is stale without a consent refusal.",
+            "status": "covered"
+          },
+          {
             "id": "failure-refusals-and-crashes-report",
             "kind": "failure",
             "description": "Exit 2 on malformed versions, unusable projects and metadata before touching anything, record a failed check when the live server does not come back, and turn crashes, interrupts and termination signals into a written report and a non-zero exit.",
@@ -335,6 +341,12 @@
             "id": "safety-scratch-server-identity",
             "kind": "safety",
             "description": "Use a scratch server only after ps shows it serving the scratch project on a port other than the live one, never signal any other process, and stop or kill every scratch server it identified, on every path.",
+            "status": "covered"
+          },
+          {
+            "id": "success-consent-gated-migration",
+            "kind": "success",
+            "description": "When the proposed bd refuses the copy until a schema migration is consented to, run bd migrate schema as a check and continue, stamp a stale recorded version with bd migrate before the data is compared, and report whether the installed bd still opens the migrated copy.",
             "status": "covered"
           },
           {

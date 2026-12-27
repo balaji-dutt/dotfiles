@@ -221,6 +221,239 @@ class ComparisonTests(unittest.TestCase):
         self.assertTrue(all(key.count(".") == 1 for key in keys))
 
 
+CONSENT_TEXT = (
+    "Error: failed to open database: schema version mismatch: database is at v66, "
+    "binary expects v74; bd does not migrate a database without explicit consent — "
+    "run `bd migrate schema` in that workspace to migrate"
+)
+
+
+def reply(returncode: int = 0, stdout: str = "", stderr: str = "") -> Any:
+    return REHEARSAL.Completed(["bd"], returncode, stdout, stderr, 0.5)
+
+
+class ScriptedScratch:
+    """Stands in for Scratch: answers bd calls in order and records each one."""
+
+    def __init__(self, replies: list[Any], scalars: list[str] | None = None) -> None:
+        self.replies = list(replies)
+        self.scalars = list(scalars or [])
+        self.calls: list[tuple[str, ...]] = []
+
+    def bd(self, *args: str, **_kwargs: Any) -> Any:
+        self.calls.append(args)
+        return self.replies.pop(0)
+
+    def bd_from(self, label: str, *args: str, **_kwargs: Any) -> Any:
+        self.calls.append((f"from:{label}", *args))
+        return self.replies.pop(0)
+
+    def scalar(self, _query: str) -> str:
+        return self.scalars.pop(0)
+
+
+class ConsentedMigrationTests(unittest.TestCase):
+    LIST = ("list", "--limit", "1", "--json")
+
+    def setUp(self) -> None:
+        self.report = REHEARSAL.Report()
+        silence = mock.patch("sys.stdout", io.StringIO())
+        silence.start()
+        self.addCleanup(silence.stop)
+
+    def test_a_store_the_proposed_bd_opens_is_not_migrated(self) -> None:
+        scratch = ScriptedScratch([reply()])
+        opened = REHEARSAL.open_proposed(scratch, self.report)
+        self.assertEqual(opened.returncode, 0)
+        self.assertEqual(scratch.calls, [self.LIST])
+        self.assertEqual(self.report.checks, [])
+        self.assertNotIn("migration_needs_consent", self.report.facts)
+
+    def test_a_consent_refusal_is_answered_with_bd_migrate_schema(self) -> None:
+        for stream in ("stdout", "stderr"):
+            with self.subTest(stream=stream):
+                report = REHEARSAL.Report()
+                scratch = ScriptedScratch(
+                    [reply(1, **{stream: CONSENT_TEXT}), reply(), reply(stdout="[]")]
+                )
+                opened = REHEARSAL.open_proposed(scratch, report)
+                self.assertEqual(opened.returncode, 0)
+                self.assertEqual(scratch.calls, [self.LIST, ("migrate", "schema"), self.LIST])
+                self.assertTrue(report.facts["migration_needs_consent"])
+                self.assertEqual(
+                    [(check["name"], check["status"]) for check in report.checks],
+                    [("bd migrate schema migrates the copy", "PASS")],
+                )
+
+    def test_a_failed_migration_is_a_failed_check_and_the_store_stays_closed(self) -> None:
+        scratch = ScriptedScratch(
+            [reply(1, stderr=CONSENT_TEXT), reply(1, stderr="migration 0073 failed")]
+        )
+        opened = REHEARSAL.open_proposed(scratch, self.report)
+        self.assertEqual(opened.returncode, 1)
+        self.assertEqual(scratch.calls, [self.LIST, ("migrate", "schema")])
+        self.assertTrue(self.report.failed)
+        self.assertIn("migration 0073 failed", self.report.checks[0]["detail"])
+
+    def test_any_other_failure_to_open_is_not_treated_as_consent(self) -> None:
+        for text in (
+            "connection refused",
+            "schema version mismatch: database is at v74, binary knows up to v66 "
+            "(8 migrations ahead); do not run `bd migrate schema` with this bd",
+        ):
+            with self.subTest(text=text):
+                scratch = ScriptedScratch([reply(1, stderr=text)])
+                opened = REHEARSAL.open_proposed(scratch, self.report)
+                self.assertEqual(opened.returncode, 1)
+                self.assertEqual(scratch.calls, [self.LIST])
+        self.assertEqual(self.report.checks, [])
+
+    def test_a_stale_recorded_version_is_stamped_with_bd_migrate_once(self) -> None:
+        current = ScriptedScratch([], scalars=["1.4.0"])
+        REHEARSAL.stamp_version(current, self.report, "1.4.0")
+        self.assertEqual(current.calls, [])
+        self.assertEqual(self.report.checks, [])
+
+        stale = ScriptedScratch([reply()], scalars=["1.3.4", "1.4.0"])
+        REHEARSAL.stamp_version(stale, self.report, "1.4.0")
+        self.assertEqual(stale.calls, [("migrate",)])
+        self.assertTrue(self.report.facts["version_needs_bd_migrate"])
+        self.assertFalse(self.report.failed)
+
+        stuck_report = REHEARSAL.Report()
+        stuck = ScriptedScratch([reply()], scalars=["1.3.4", "1.3.4"])
+        REHEARSAL.stamp_version(stuck, stuck_report, "1.4.0")
+        self.assertNotIn("version_needs_bd_migrate", stuck_report.facts)
+
+    def test_a_failing_bd_migrate_is_a_failed_check(self) -> None:
+        scratch = ScriptedScratch([reply(1, stderr="remote-migrate gate")], scalars=["1.3.4"])
+        REHEARSAL.stamp_version(scratch, self.report, "1.4.0")
+        self.assertTrue(self.report.failed)
+        self.assertIn("remote-migrate gate", self.report.checks[0]["detail"])
+        self.assertNotIn("version_needs_bd_migrate", self.report.facts)
+
+    def test_the_installed_bd_is_tried_against_the_migrated_copy(self) -> None:
+        refusal = "schema version mismatch: database is at v74, binary knows up to v66"
+        for answer, outcome in (
+            (reply(), "opens"),
+            (reply(1, stdout=refusal), "refused"),
+            (reply(124, stderr="timed out after 900s"), "error"),
+        ):
+            with self.subTest(outcome=outcome):
+                report = REHEARSAL.Report()
+                scratch = ScriptedScratch([answer])
+                REHEARSAL.report_old_client(scratch, report, "1.3.4")
+                self.assertEqual(scratch.calls, [("from:current", *self.LIST)])
+                self.assertEqual(report.facts["installed_bd_on_migrated_store"], outcome)
+                self.assertEqual(report.checks, [])
+
+
+class PassScratch:
+    """Stands in for Scratch through a whole proposed pass and logs each step in order."""
+
+    def __init__(self, consent: bool, recorded: str, schema: str) -> None:
+        self.migrated = not consent
+        self.recorded = recorded
+        self.schema = schema
+        self.log: list[str] = []
+
+    def start_server(self) -> None:
+        self.log.append("start")
+
+    def bd(self, *args: str, **_kwargs: Any) -> Any:
+        self.log.append(" ".join(args))
+        if args[0] == "list" and not self.migrated:
+            return reply(1, stderr=CONSENT_TEXT)
+        if args == ("migrate", "schema"):
+            self.migrated = True
+        elif args == ("migrate",):
+            self.recorded = "1.4.0"
+        elif args[0] == "version":
+            return reply(stdout='{"version": "1.4.0"}')
+        return reply()
+
+    def bd_from(self, label: str, *args: str, **_kwargs: Any) -> Any:
+        self.log.append(f"from:{label} " + " ".join(args))
+        return reply(1, stderr="schema version mismatch: database is at v74")
+
+    def scalar(self, _query: str) -> str:
+        return self.recorded
+
+    def run(self, argv: list[str], **_kwargs: Any) -> Any:
+        self.log.append("run " + argv[-1])
+        return reply()
+
+    def snapshot(self, export_to: Path) -> dict[str, Any]:
+        self.log.append("snapshot")
+        export_to.write_text('{"id": "a-1", "title": "one"}\n', encoding="utf-8")
+        return {
+            "bd_version": self.recorded, "schema_version": self.schema,
+            "rows": {"issues": 1}, "foreign_keys": [],
+        }
+
+
+class ProposedPassOrderTests(TempCase):
+    BEFORE = {"bd_version": "1.3.4", "schema_version": "66", "rows": {"issues": 1},
+              "foreign_keys": []}
+
+    def run_pass(self, scratch: PassScratch) -> Any:
+        report = REHEARSAL.Report()
+        (self.root / "baseline.jsonl").write_text(
+            '{"id": "a-1", "title": "one"}\n', encoding="utf-8"
+        )
+        with mock.patch.object(REHEARSAL, "write_probe"), \
+                mock.patch.object(REHEARSAL, "expected_clone_local_fks", return_value=set()), \
+                contextlib.redirect_stdout(io.StringIO()):
+            REHEARSAL.proposed_pass(
+                scratch, report, self.BEFORE, {"bd": "1.4.0", "dolt": "2.7.7"}, self.root
+            )
+        return report
+
+    def statuses(self, report: Any) -> dict[str, str]:
+        return {check["name"]: check["status"] for check in report.checks}
+
+    def test_a_consented_migration_is_stamped_before_the_data_is_compared(self) -> None:
+        scratch = PassScratch(consent=True, recorded="1.3.4", schema="74")
+        report = self.run_pass(scratch)
+        self.assertFalse(report.failed, report.checks)
+        self.assertLess(scratch.log.index("migrate"), scratch.log.index("snapshot"))
+        self.assertEqual(scratch.log.count("snapshot"), 1)
+        self.assertEqual(scratch.log[-1], "from:current list --limit 1 --json")
+        statuses = self.statuses(report)
+        self.assertEqual(statuses["bd migrate schema migrates the copy"], "PASS")
+        self.assertEqual(statuses["bd migrate records the proposed version"], "PASS")
+        self.assertEqual(statuses["store records the proposed bd version"], "PASS")
+        self.assertTrue(report.facts["schema_moved"])
+        self.assertTrue(report.facts["version_needs_bd_migrate"])
+        self.assertEqual(report.facts["installed_bd_on_migrated_store"], "refused")
+
+    def test_without_a_consent_refusal_a_stale_version_stays_a_failure(self) -> None:
+        scratch = PassScratch(consent=False, recorded="1.3.4", schema="66")
+        report = self.run_pass(scratch)
+        self.assertNotIn("migrate", scratch.log)
+        self.assertEqual(self.statuses(report)["store records the proposed bd version"], "FAIL")
+        self.assertFalse(report.facts["schema_moved"])
+        self.assertFalse([step for step in scratch.log if step.startswith("from:")])
+
+    def test_any_other_failure_to_open_fails_the_run_and_stops_it(self) -> None:
+        scratch = PassScratch(consent=False, recorded="1.3.4", schema="66")
+        refused = reply(1, stderr="connection refused")
+        with mock.patch.object(scratch, "bd", return_value=refused) as bd:
+            report = self.run_pass(scratch)
+        self.assertTrue(report.failed)
+        self.assertEqual(self.statuses(report), {"proposed bd opens the store": "FAIL"})
+        bd.assert_called_once_with("list", "--limit", "1", "--json")
+        self.assertNotIn("snapshot", scratch.log)
+
+    def test_an_upgrade_without_a_migration_runs_no_extra_bd_commands(self) -> None:
+        scratch = PassScratch(consent=False, recorded="1.4.0", schema="66")
+        report = self.run_pass(scratch)
+        self.assertFalse(report.failed, report.checks)
+        self.assertNotIn("migrate", scratch.log)
+        self.assertFalse([step for step in scratch.log if step.startswith("from:")])
+        self.assertNotIn("migration_needs_consent", report.facts)
+
+
 class CopyTests(TempCase):
     def make_source(self) -> Path:
         beads = self.root / "live" / ".beads"
@@ -646,6 +879,19 @@ class ScratchServerTests(TempCase):
             sorted(path.name for path in self.scratch.bin.iterdir() if path.name in ("bd", "dolt")),
             ["bd", "dolt"],
         )
+
+    def test_another_pair_of_binaries_runs_in_the_same_private_environment(self) -> None:
+        other = write_script(
+            self.root / "other-bd",
+            '#!/bin/sh\nprintf \'%s|%s|%s\' "other $*" "$HOME" "${BEADS_DOLT_SERVER_PORT:-unset}"\n',
+        )
+        self.scratch.use("other", other, self.root / "dolt")
+        self.scratch.bin = self.run_dir / "bin-test"
+        with mock.patch.dict(os.environ, {"BEADS_DOLT_SERVER_PORT": "26647"}):
+            done = self.scratch.bd_from("other", "list", "--json")
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.stdout, f"other list --json|{self.run_dir / 'home'}|unset")
+        self.assertEqual(self.scratch.bin, self.run_dir / "bin-test")
 
     def test_started_server_is_stopped_even_when_bd_cannot_stop_it(self) -> None:
         self.scratch.start_server()

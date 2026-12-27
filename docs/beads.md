@@ -637,6 +637,25 @@ What it does:
 6. Stops the scratch server and re-reads the live store's recorded `bd`
    version, which must be unchanged.
 
+From bd 1.4.0 a new `bd` refuses a store with pending migrations, reads
+included, until someone consents with `bd migrate schema`. When the proposed
+`bd` refuses the copy that way, the rehearsal says so as INFO, runs
+`bd migrate schema` on the copy as a check of its own, and carries on with the
+rest of step 5. Any other failure to open the copy still fails the run. More
+INFO lines can follow:
+
+- If the store still records the old `bd` version after that migration, the
+  rehearsal runs `bd migrate` as a further check, before it compares the data,
+  and tells you to run it once after the real upgrade.
+- If the schema version moved, it tries the installed `bd` against the
+  migrated copy, reports whether that `bd` is refused, and points at
+  **Schema migrations**. A refusal means the upgrade is one-way on that
+  database.
+
+A pass on a run that migrated means the migration works on a copy of this
+database. The copy has no Dolt remote, so bd's remote-migrate gate is not
+exercised, and the run does not migrate or order the fleet.
+
 Each check prints `PASS` or `FAIL`, and the run ends with `RESULT: PASS` or
 `RESULT: FAIL`. Exit status 0 is a pass, 1 means a check failed or the run
 crashed, and 2 means it refused before the proposed binaries ran. The report,
@@ -666,7 +685,11 @@ Merge checklist for a `renovate/beads-core-*` merge request:
    acknowledge or act on any blocking line.
 2. Run the rehearsal on the database host and get `RESULT: PASS`.
 3. Note the restore point path it prints.
-4. Merge, then follow **Schema migrations** if the schema version moved.
+4. If the rehearsal reports that the schema version moved, plan the fleet
+   migration in **Schema migrations** before merging: the merge installs the
+   new `bd` on each machine's next `chezmoi apply`, and from bd 1.4.0 that `bd`
+   refuses the store until it is migrated. Then merge and carry out that plan.
+   If the schema did not move, just merge.
 
 Limits: the rehearsal covers one machine's database. It does not test Windows
 client behaviour with a new `bd.exe`, or two machines running different

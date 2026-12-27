@@ -45,6 +45,10 @@ STOP_SERVER_REFUSAL = (
     "duration of the copy; rerun with --stop-server to allow that. bd commands in "
     "other sessions fail or wait while it is down."
 )
+CONSENT_REFUSAL = re.compile(
+    r"schema version mismatch.*binary expects.*bd migrate schema", re.DOTALL
+)
+VERSION_QUERY = "select value from local_metadata where `key` = 'bd_version'"
 PROBE_TITLE = "upgrade rehearsal write probe"
 PROBE_REASON = "Fixed with commit(s) rehearsal"
 
@@ -474,6 +478,11 @@ class Scratch:
     def bd(self, *args: str, **kwargs: Any) -> Completed:
         return self.run(["bd", *args], **kwargs)
 
+    def bd_from(self, label: str, *args: str, **kwargs: Any) -> Completed:
+        """Run the bd of another selected pair of binaries against the scratch project."""
+        path = os.pathsep.join((str(self.run_dir / f"bin-{label}"), "/usr/bin", "/bin"))
+        return run(["bd", *args], cwd=self.project, env={**self.env(), "PATH": path}, **kwargs)
+
     def is_scratch_server(self, pid: int) -> bool | None:
         """True or False when ps describes the pid; None when it gives no answer."""
         command = run(
@@ -567,9 +576,7 @@ class Scratch:
             if row and IDENTIFIER.fullmatch(row[0])
         ]
         return {
-            "bd_version": self.scalar(
-                "select value from local_metadata where `key` = 'bd_version'"
-            ),
+            "bd_version": self.scalar(VERSION_QUERY),
             "schema_version": self.scalar("select max(version) from schema_migrations"),
             "rows": {
                 table: int(self.scalar(f"select count(*) from `{table}`")) for table in tables
@@ -805,12 +812,79 @@ def rehearse(args: argparse.Namespace, report: Report) -> None:
         check_live_untouched(project, installed["dolt"], database, user, recorded, report)
 
 
+def open_proposed(scratch: Scratch, report: Report) -> Completed:
+    """Open the copy with the proposed bd, consenting to a migration it refuses to run unasked."""
+    first = scratch.bd("list", "--limit", "1", "--json")
+    if first.returncode == 0 or not CONSENT_REFUSAL.search(first.stdout + first.stderr):
+        return first
+    report.facts["migration_needs_consent"] = True
+    report.info(
+        "the proposed bd refuses this store until it is migrated: after the real upgrade, bd "
+        "commands that open the store fail until then. Migrate one clone only; see "
+        "docs/beads.md, Schema migrations"
+    )
+    migrated = scratch.bd("migrate", "schema")
+    if not report.record(
+        "bd migrate schema migrates the copy", migrated.returncode == 0,
+        f"{migrated.seconds:.1f}s" if migrated.returncode == 0 else migrated.tail,
+    ):
+        return first
+    return scratch.bd("list", "--limit", "1", "--json")
+
+
+def stamp_version(scratch: Scratch, report: Report, proposed: str) -> None:
+    """After a consented migration, run `bd migrate` once if the store records a stale bd version.
+
+    Runs before the snapshot the data checks compare, so they judge the store as
+    `bd migrate` left it.
+    """
+    stale = scratch.scalar(VERSION_QUERY)
+    if stale == proposed:
+        return
+    stamped = scratch.bd("migrate")
+    if not report.record(
+        "bd migrate records the proposed version", stamped.returncode == 0,
+        "" if stamped.returncode == 0 else stamped.tail,
+    ):
+        return
+    if scratch.scalar(VERSION_QUERY) == proposed:
+        report.facts["version_needs_bd_migrate"] = True
+        report.info(
+            f"the store kept bd_version {stale or 'unset'} until `bd migrate` ran; run "
+            "`bd migrate` once after the real upgrade"
+        )
+
+
+def report_old_client(scratch: Scratch, report: Report, installed: str) -> None:
+    """Say whether the installed bd still opens the migrated copy. Informational only."""
+    old = scratch.bd_from("current", "list", "--limit", "1", "--json")
+    if old.returncode == 0:
+        outcome = "opens"
+        report.info(
+            f"the installed bd {installed} still opens the migrated copy; do not rely on an "
+            "older bd refusing a migrated store"
+        )
+    elif "schema version mismatch" in old.stdout + old.stderr:
+        outcome = "refused"
+        report.info(
+            f"the installed bd {installed} can no longer open the migrated copy, so the "
+            "upgrade is one-way: going back needs the restore point"
+        )
+    else:
+        outcome = "error"
+        report.info(
+            f"the installed bd {installed} failed against the migrated copy for another "
+            f"reason, so whether it refuses a migrated store is unknown: {old.tail}"
+        )
+    report.facts["installed_bd_on_migrated_store"] = outcome
+
+
 def proposed_pass(
     scratch: Scratch, report: Report, before: dict[str, Any],
     proposed: dict[str, str], run_dir: Path,
 ) -> None:
     scratch.start_server()
-    first = scratch.bd("list", "--limit", "1", "--json")
+    first = open_proposed(scratch, report)
     report.record(
         "proposed bd opens the store", first.returncode == 0,
         f"{first.seconds:.1f}s" if first.returncode == 0 else first.tail,
@@ -837,6 +911,8 @@ def proposed_pass(
         "bd reports the proposed version", reported == proposed["bd"],
         f"{reported or version.tail}",
     )
+    if report.facts.get("migration_needs_consent"):
+        stamp_version(scratch, report, proposed["bd"])
     after = scratch.snapshot(run_dir / "after.jsonl")
     report.record(
         "store records the proposed bd version",
@@ -844,6 +920,8 @@ def proposed_pass(
         f"local_metadata.bd_version {before['bd_version']} -> {after['bd_version']}",
     )
     report.info(f"schema version {before['schema_version']} -> {after['schema_version']}")
+    schema_moved = after["schema_version"] != before["schema_version"]
+    report.facts["schema_moved"] = schema_moved
 
     exported = load_export(run_dir / "after.jsonl")
     problems, added = compare_exports(load_export(run_dir / "baseline.jsonl"), exported)
@@ -878,6 +956,12 @@ def proposed_pass(
     doctor = scratch.bd("doctor", timeout=300)
     (run_dir / "doctor.txt").write_text(doctor.stdout + doctor.stderr, encoding="utf-8")
     report.info(f"bd doctor exited {doctor.returncode}; output saved to {run_dir / 'doctor.txt'}")
+    if schema_moved:
+        report_old_client(scratch, report, before["bd_version"])
+        report.info(
+            "the schema version moved: follow docs/beads.md, Schema migrations, before any "
+            "other machine installs this bd"
+        )
 
 
 def check_live_untouched(
@@ -892,7 +976,7 @@ def check_live_untouched(
         [
             str(dolt), "--host", "127.0.0.1", "--port", str(port), "--user", user,
             "--password", "", "--no-tls", "--use-db", database, "sql", "-r", "csv", "-q",
-            "select value from local_metadata where `key` = 'bd_version'",
+            VERSION_QUERY,
         ],
         cwd=project, env=dict(os.environ), timeout=120,
     )
