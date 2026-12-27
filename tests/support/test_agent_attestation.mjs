@@ -678,20 +678,27 @@ test('worktree helper commits with the real actor wrapper and collector handoff'
 
 test('PowerShell restores existing environment and preserves terminating failure', { skip: !windows }, async t => {
   const root = await temporary(t), file = path.join(root, 'cc-commit.ps1');
+  const pwsh = (script, options = {}) => {
+    const run = execute('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], { timeout: 60000, ...options });
+    assert.notEqual(run.status, null, `pwsh did not exit (signal ${run.signal}): ${run.error ?? ''}\n${run.stderr}`);
+    return run;
+  };
+  const previous = { env: { ...gitEnv, AI_ATTESTATION_JSON: 'previous' } };
   await fs.writeFile(file, "[Console]::WriteLine($env:AI_ATTESTATION_JSON); exit 7\r\n");
   const command = `& '${file.replaceAll("'", "''")}'`;
   const generated = inject(command, '{"schemaVersion":1}', 'powershell');
-  const result = execute('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', generated], { env: { ...gitEnv, AI_ATTESTATION_JSON: 'previous' } });
+  const result = pwsh(generated, previous);
   assert.equal(result.status, 7, result.stderr);
   assert.equal(result.stdout.trim(), '{"schemaVersion":1}');
   const inspect = generated.replace(/; exit \$LASTEXITCODE$/, '; [Console]::WriteLine($env:AI_ATTESTATION_JSON); [Console]::WriteLine($LASTEXITCODE)');
-  const restored = checked('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', inspect], { env: { ...gitEnv, AI_ATTESTATION_JSON: 'previous' } });
-  assert.match(restored, /previous\r?\n7/);
+  const restored = pwsh(inspect, previous);
+  assert.equal(restored.status, 0, `${restored.stdout}\n${restored.stderr}`);
+  assert.match(restored.stdout, /previous\r?\n7/);
   await fs.writeFile(file, "throw 'fixture failure'\r\n");
-  assert.notEqual(execute('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', generated]).status, 0);
+  assert.notEqual(pwsh(generated).status, 0);
   await fs.writeFile(file, "Write-Error 'fixture nonterminating failure'\r\n");
-  const original = execute('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command]);
-  assert.equal(execute('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', generated]).status, original.status);
+  const original = pwsh(command);
+  assert.equal(pwsh(generated).status, original.status);
 });
 
 test('native Git Bash bridge carries hook participants through the real PowerShell wrapper', { skip: !windows }, async t => {

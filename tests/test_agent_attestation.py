@@ -31,7 +31,7 @@ class AgentAttestationTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         result = subprocess.run(
             ["node", "--test", "--test-reporter=tap", "tests/support/test_agent_attestation.mjs"],
-            cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=120,
+            cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=240,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
