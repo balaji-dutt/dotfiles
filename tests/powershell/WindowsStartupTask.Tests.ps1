@@ -56,6 +56,86 @@ Describe 'Windows startup task lifecycle' {
     Assert-Matches $content 'RestartPageant'
   }
 
+  Context 'when access is denied and a task already exists' {
+    BeforeEach {
+      $script:deniedScript = Join-Path $TestDrive 'Start-WslSshPageant.ps1'
+      $script:deniedVbs = Join-Path $TestDrive 'Start-WslSshPageant.vbs'
+      $script:deniedCmd = Join-Path $TestDrive 'Start-WslSshPageant.cmd'
+      Set-Content -LiteralPath $script:deniedScript -Value '# fixture'
+      Set-Content -LiteralPath $script:deniedVbs -Value 'stale'
+      Set-Content -LiteralPath $script:deniedCmd -Value 'stale'
+      Mock New-StartupTaskDefinition {
+        [pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = 'pwsh.exe'; Arguments = '-File current' }) }
+      }
+      Mock Register-StartupTask { throw 'Access is denied' }
+      Mock Write-Warning {}
+    }
+
+    It 'keeps an enabled matching task and removes fallback files silently' {
+      Mock Get-StartupTask {
+        [pscustomobject]@{ State = 'Ready'; Actions = @([pscustomobject]@{ Execute = 'pwsh.exe'; Arguments = '-File current' }) }
+      }
+
+      Invoke-StartupTaskRegistration -ScriptPath $script:deniedScript -StartupDir $TestDrive -CurrentUser 'fixture\user'
+
+      Assert-Equal (Test-Path -LiteralPath $script:deniedVbs) $false
+      Assert-Equal (Test-Path -LiteralPath $script:deniedCmd) $false
+      Assert-MockCalled Write-Warning -Scope It -Times 0 -Exactly
+    }
+
+    It 'keeps an enabled task with outdated arguments and asks for an elevated apply' {
+      Mock Get-StartupTask {
+        [pscustomobject]@{ State = 'Ready'; Actions = @([pscustomobject]@{ Execute = 'pwsh.exe'; Arguments = '-File old' }) }
+      }
+
+      Invoke-StartupTaskRegistration -ScriptPath $script:deniedScript -StartupDir $TestDrive -CurrentUser 'fixture\user'
+
+      Assert-Equal (Test-Path -LiteralPath $script:deniedVbs) $false
+      Assert-Equal (Test-Path -LiteralPath $script:deniedCmd) $false
+      Assert-MockCalled Write-Warning -Scope It -Times 1 -Exactly -ParameterFilter { $Message -match 'out of date.*elevated' }
+    }
+
+    It 'keeps an enabled task with an outdated executable and asks for an elevated apply' {
+      Mock Get-StartupTask {
+        [pscustomobject]@{ State = 'Ready'; Actions = @([pscustomobject]@{ Execute = 'powershell.exe'; Arguments = '-File current' }) }
+      }
+
+      Invoke-StartupTaskRegistration -ScriptPath $script:deniedScript -StartupDir $TestDrive -CurrentUser 'fixture\user'
+
+      Assert-Equal (Test-Path -LiteralPath $script:deniedVbs) $false
+      Assert-MockCalled Write-Warning -Scope It -Times 1 -Exactly -ParameterFilter { $Message -match 'out of date.*elevated' }
+    }
+
+    It 'writes the fallback when the existing task is disabled' {
+      Mock Get-StartupTask {
+        [pscustomobject]@{ State = 'Disabled'; Actions = @([pscustomobject]@{ Execute = 'pwsh.exe'; Arguments = '-File current' }) }
+      }
+
+      Invoke-StartupTaskRegistration -ScriptPath $script:deniedScript -StartupDir $TestDrive -CurrentUser 'fixture\user'
+
+      Assert-Matches (Get-Content -LiteralPath $script:deniedVbs -Raw) 'RestartPageant'
+      Assert-Equal (Test-Path -LiteralPath $script:deniedCmd) $false
+      Assert-MockCalled Write-Warning -Scope It -Times 1 -Exactly -ParameterFilter { $Message -match 'is disabled' }
+    }
+
+    It 'leaves no fallback after an elevated apply followed by a non-elevated apply' {
+      $script:registeredTask = $null
+      Mock Get-StartupTask { $script:registeredTask }
+      Mock Register-StartupTask {
+        $script:registeredTask = [pscustomobject]@{ State = 'Ready'; Actions = $Task.Actions }
+      }
+      Invoke-StartupTaskRegistration -ScriptPath $script:deniedScript -StartupDir $TestDrive -CurrentUser 'fixture\user'
+      Assert-Equal (Test-Path -LiteralPath $script:deniedVbs) $false
+
+      Mock Register-StartupTask { throw 'Access is denied' }
+      Invoke-StartupTaskRegistration -ScriptPath $script:deniedScript -StartupDir $TestDrive -CurrentUser 'fixture\user'
+
+      Assert-Equal (Test-Path -LiteralPath $script:deniedVbs) $false
+      Assert-Equal (Test-Path -LiteralPath $script:deniedCmd) $false
+      Assert-MockCalled Write-Warning -Scope It -Times 0 -Exactly
+    }
+  }
+
   It 'uses Windows PowerShell when pwsh is unavailable' {
     Mock Get-Command { $null } -ParameterFilter { $Name -eq 'pwsh.exe' }
     $scriptPath = Join-Path $TestDrive 'Start-WslSshPageant.ps1'
