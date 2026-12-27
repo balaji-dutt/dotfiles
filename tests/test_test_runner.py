@@ -2292,6 +2292,23 @@ class PowerShellSupportTests(unittest.TestCase):
             self.assertNotIn('fast', steps[step_id]['suites'])
         self.assertIn('pester-fixture', steps['ffpwa-refresh-pester']['requires'])
         self.assertEqual(steps['windows-shell']['requires'], ['chezmoi', 'pester'])
+        self.assertIn('probe-audit-fixture', capabilities['pwsh-audit-fixture']['probe'])
+        self.assertEqual(steps['audit-tools-powershell']['requires'], ['pwsh-audit-fixture'])
+
+    def test_fixture_probes_select_their_image(self) -> None:
+        expected = {
+            'probe-container': (powershell.POWERSHELL_AUDIT_IMAGE, True),
+            'probe-audit-fixture': (powershell.POWERSHELL_AUDIT_IMAGE, False),
+            'probe-fixture': (powershell.POWERSHELL_TEST_IMAGE, False),
+            'probe-pester-fixture': (powershell.POWERSHELL_TEST_IMAGE, False),
+        }
+        for action, (image, container_only) in expected.items():
+            with self.subTest(action=action), \
+                    mock.patch.object(powershell, 'resolve_fixture_powershell', return_value=None) as resolve, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(powershell.main([action]), 1)
+                self.assertEqual(resolve.call_args.kwargs['image'], image)
+                self.assertEqual(resolve.call_args.kwargs['container_only'], container_only)
 
     def test_runtime_prefers_local_pwsh_and_probes_supplied_environment(self) -> None:
         env = {"PATH": "/fixture", "WSL_DISTRO_NAME": "Fixture"}
@@ -2622,12 +2639,12 @@ class PowerShellSupportTests(unittest.TestCase):
         with (
             mock.patch.object(powershell, "resolve_powershell_runtime", return_value=None),
             mock.patch.object(powershell, "_container_runtime", return_value="/usr/bin/docker"),
+            mock.patch.object(powershell, "_audit_image_available", return_value=True),
         ):
             resolved = powershell.powershell_parser_command(
                 REPO_ROOT,
                 "fixture.ps1",
                 environ={"PATH": "/fixture"},
-                provision_container=False,
             )
 
         self.assertIsNotNone(resolved)
@@ -2636,22 +2653,30 @@ class PowerShellSupportTests(unittest.TestCase):
         self.assertIn(powershell.POWERSHELL_AUDIT_IMAGE, command)
         self.assertNotIn("Invoke-Pester", " ".join(command))
 
-    def test_parser_probe_does_not_provision_container(self) -> None:
+    def test_parser_uses_only_a_retained_image(self) -> None:
+        calls: list[list[str]] = []
+        inspect_rc = 1
+
+        def fake_run(argv, **_kwargs):
+            calls.append(list(argv))
+            return subprocess.CompletedProcess(argv, inspect_rc)
+
         with (
             mock.patch.object(powershell, "resolve_powershell_runtime", return_value=None),
-            mock.patch.object(
-                powershell,
-                "_container_runtime",
-                return_value="/usr/bin/docker",
-            ),
-            mock.patch.object(powershell, "_ensure_audit_image") as ensure_image,
+            mock.patch.object(powershell, "_container_runtime", return_value="/usr/bin/docker"),
+            mock.patch.object(powershell.subprocess, "run", side_effect=fake_run),
         ):
-            result = powershell.main(
-                ["probe-parser", "--repo-root", str(REPO_ROOT)]
-            )
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(powershell.main(["probe-parser", "--repo-root", str(REPO_ROOT)]), 1)
+            self.assertIn("build it as documented in docs/tooling/test-runner.md", stderr.getvalue())
+            with self.assertRaisesRegex(RuntimeError, "no retained local/powershell-audit:lts image"):
+                powershell.parse_powershell("exit 0", "fixture.ps1", repo_root=REPO_ROOT)
+            inspect_rc = 0
+            self.assertEqual(powershell.main(["probe-parser", "--repo-root", str(REPO_ROOT)]), 0)
 
-        self.assertEqual(result, 0)
-        ensure_image.assert_not_called()
+        inspect = ["/usr/bin/docker", "image", "inspect", powershell.POWERSHELL_AUDIT_IMAGE]
+        self.assertEqual(calls, [inspect, inspect, inspect])
 
     def test_container_parser_does_not_make_pester_available(self) -> None:
         with (

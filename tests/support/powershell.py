@@ -18,6 +18,8 @@ from typing import Sequence
 POWERSHELL_AUDIT_IMAGE = "local/powershell-audit:lts"
 POWERSHELL_TEST_IMAGE = "local/powershell-tests:lts"
 PESTER_TEST_VERSION = "5.7.1"
+PARSER_UNAVAILABLE = (f"PowerShell parser unavailable: no pwsh, and no retained {POWERSHELL_AUDIT_IMAGE} image; "
+                      "build it as documented in docs/tooling/test-runner.md")
 
 
 @dataclass
@@ -293,7 +295,7 @@ def _container_runtime(environ: dict[str, str] | os._Environ[str]) -> str | None
     return shutil.which("docker", path=search_path) or shutil.which("podman", path=search_path)
 
 
-def _ensure_audit_image(runtime: str, repo_root: Path, env: dict[str, str]) -> bool:
+def _audit_image_available(runtime: str, repo_root: Path, env: dict[str, str]) -> bool:
     try:
         inspect = subprocess.run(
             [runtime, "image", "inspect", POWERSHELL_AUDIT_IMAGE],
@@ -304,29 +306,9 @@ def _ensure_audit_image(runtime: str, repo_root: Path, env: dict[str, str]) -> b
             stderr=subprocess.DEVNULL,
             timeout=15,
         )
-    except subprocess.TimeoutExpired:
+    except (OSError, subprocess.TimeoutExpired):
         return False
-    if inspect.returncode == 0:
-        return True
-    try:
-        build = subprocess.run(
-            [
-                runtime,
-                "build",
-                "--file",
-                str(repo_root / "assets" / "Dockerfile.powershell-audit"),
-                "--tag",
-                POWERSHELL_AUDIT_IMAGE,
-                str(repo_root),
-            ],
-            cwd=repo_root,
-            env=env,
-            check=False,
-            timeout=300,
-        )
-    except subprocess.TimeoutExpired:
-        return False
-    return build.returncode == 0
+    return inspect.returncode == 0
 
 
 def powershell_parser_command(
@@ -334,7 +316,6 @@ def powershell_parser_command(
     source_label: str,
     *,
     environ: dict[str, str] | os._Environ[str] = os.environ,
-    provision_container: bool = True,
 ) -> tuple[list[str], dict[str, str]] | None:
     env = dict(environ)
     executable = resolve_powershell_runtime(environ=environ)
@@ -347,7 +328,7 @@ def powershell_parser_command(
     runtime = _container_runtime(environ)
     if not runtime:
         return None
-    if provision_container and not _ensure_audit_image(runtime, repo_root, env):
+    if not _audit_image_available(runtime, repo_root, env):
         return None
     return (
         [
@@ -378,7 +359,7 @@ def parse_powershell(
 ) -> subprocess.CompletedProcess[str]:
     resolved = powershell_parser_command(repo_root, source_label, environ=environ)
     if resolved is None:
-        raise RuntimeError("PowerShell parser is unavailable")
+        raise RuntimeError(PARSER_UNAVAILABLE)
     command, env = resolved
     return subprocess.run(
         command,
@@ -481,7 +462,7 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "action", choices=("probe-parser", "probe-pester", "probe-runtime", "run-pester",
-                           "probe-container", "probe-fixture", "probe-pester-fixture")
+                           "probe-container", "probe-fixture", "probe-audit-fixture", "probe-pester-fixture")
     )
     parser.add_argument("paths", nargs="*", type=Path)
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
@@ -497,10 +478,11 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(sys.argv[1:] if argv is None else argv)
-    if args.action in ('probe-container', 'probe-fixture', 'probe-pester-fixture'):
+    if args.action in ('probe-container', 'probe-fixture', 'probe-audit-fixture', 'probe-pester-fixture'):
         diagnostics: list[str] = []
+        audit = args.action in ('probe-container', 'probe-audit-fixture')
         backend = resolve_fixture_powershell(
-            image=POWERSHELL_AUDIT_IMAGE if args.action == 'probe-container' else POWERSHELL_TEST_IMAGE,
+            image=POWERSHELL_AUDIT_IMAGE if audit else POWERSHELL_TEST_IMAGE,
             container_only=args.action == 'probe-container',
             require_pester=args.action == 'probe-pester-fixture', diagnostics=diagnostics,
         )
@@ -510,12 +492,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write('\n'.join(diagnostics) + '\n')
         return 1
     if args.action == "probe-parser":
-        resolved = powershell_parser_command(
-            args.repo_root,
-            "probe.ps1",
-            provision_container=False,
-        )
-        return 0 if resolved else 1
+        if powershell_parser_command(args.repo_root, "probe.ps1"):
+            return 0
+        sys.stderr.write(PARSER_UNAVAILABLE + "\n")
+        return 1
     if args.action == "probe-runtime":
         diagnostics: list[str] = []
         executable = resolve_powershell_runtime(diagnostics=diagnostics, interop=args.interop)

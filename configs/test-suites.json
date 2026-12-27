@@ -39,6 +39,10 @@
       "command": "{python}",
       "probe": ["{python}", "{repo}/tests/support/powershell.py", "probe-fixture"]
     },
+    "pwsh-audit-fixture": {
+      "command": "{python}",
+      "probe": ["{python}", "{repo}/tests/support/powershell.py", "probe-audit-fixture"]
+    },
     "windows-python-interop": {
       "command": "py.exe",
       "probe": ["py.exe", "-3", "-c", "import sys; raise SystemExit(sys.platform != 'win32')"]
@@ -117,7 +121,8 @@
       "id": "audit-tools-powershell",
       "suites": ["platform"],
       "argv": ["{python}", "-m", "unittest", "tests.test_cz_audit.CzAuditPowerShellTests"],
-      "covers": ["tests/test_cz_audit.py"]
+      "covers": ["tests/test_cz_audit.py"],
+      "requires": ["pwsh-audit-fixture"]
     },
     {
       "id": "automation-provenance",

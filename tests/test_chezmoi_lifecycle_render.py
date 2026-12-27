@@ -13,7 +13,7 @@ from tests.support.chezmoi_render import (
     render_template,
     template_paths,
 )
-from tests.support.powershell import parse_powershell, powershell_parser_command
+from tests.support.powershell import PARSER_UNAVAILABLE, parse_powershell, powershell_parser_command
 
 CANDIDATES = REPO_ROOT / "configs" / "automation-candidates.txt"
 
@@ -149,12 +149,8 @@ class LifecyclePowerShellSyntaxTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
-        if powershell_parser_command(
-            REPO_ROOT,
-            "probe",
-            provision_container=False,
-        ) is None:
-            raise unittest.SkipTest("PowerShell parser is unavailable")
+        if powershell_parser_command(REPO_ROOT, "probe") is None:
+            raise unittest.SkipTest(PARSER_UNAVAILABLE)
 
     def test_rendered_powershell_sources_parse(self) -> None:
         for (platform, relative), content in render_matrix().items():
@@ -173,7 +169,7 @@ class LifecyclePowerShellSyntaxTests(unittest.TestCase):
     def test_private_chezmoi_function_forwards_config_and_arguments(self) -> None:
         relative = "private_dot_config/powershell/aliases.ps1.tmpl"
         source = render_template(relative, "windows")
-        resolved = powershell_parser_command(REPO_ROOT, relative, provision_container=False)
+        resolved = powershell_parser_command(REPO_ROOT, relative)
         self.assertIsNotNone(resolved)
         command, env = resolved
         script = (
