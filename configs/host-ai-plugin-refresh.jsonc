@@ -13,7 +13,7 @@
       {
         "id": "claude-pace@claude-pace-marketplace",
         "scope": "user",
-        "version": "0.9.6" // renovate: datasource=github-releases depName=Astro-Han/claude-pace extractVersion=^v?(?<version>.*)$
+        "version": "0.9.7" // renovate: datasource=github-releases depName=Astro-Han/claude-pace extractVersion=^v?(?<version>.*)$
       },
       {
         "id": "plannotator@plannotator",
