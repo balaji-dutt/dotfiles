@@ -238,7 +238,9 @@ verify the effective setting with `bd metrics status`; it must report `OFF`.
   line blocks again. A term that wraps over a line break is matched and
   reported with both lines joined. An entry that no longer matches anything
   is reported as stale and can be removed. Acknowledge a line only when it
-  does not describe a defect in the proposed release.
+  describes no defect in the proposed release, or only a harmless one that
+  cannot lose or damage data or stop the store working. For a harmless
+  defect, say so in the `reason` and state what limits it.
 - The guard also prints, as INFO only, the notes for every release the pin
   change adopts: each release after the pin on the merge request's target
   branch, up to and including the proposed one, prereleases included. For each
