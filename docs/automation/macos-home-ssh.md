@@ -87,7 +87,10 @@ Runs that leave Remote Login unchanged log nothing.
 4. Enable Full Disk Access for SSH once in System Settings > General > Sharing >
    Remote Login (i) > "Allow full disk access for remote users". This is a TCC
    grant to `/usr/libexec/sshd-keygen-wrapper`, which SIP prevents scripts from
-   writing. The grant stays in place while the daemon turns sshd off and on.
+   writing. The grant stays in place while the daemon turns sshd off and on, but
+   a macOS update can turn it off. SSH sessions then get `Operation not
+   permitted` in Documents and similar folders; see
+   [macOS peer prerequisites](../tooling/peer-environments.md#macos-peer-prerequisites).
 
 Clients must authenticate with a key. A client whose SSH agent offers more than
 six keys is disconnected with "Too many authentication failures" before it

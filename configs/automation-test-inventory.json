@@ -1013,6 +1013,12 @@
             "status": "covered"
           },
           {
+            "id": "failure-probe-names-refused-command-and-real-wait",
+            "kind": "failure",
+            "description": "Report a remote command the peer could not execute (exit 126) separately from a missing or stale helper, name the Remote Login full disk access switch for a macOS privacy refusal, and state the measured wait and any ssh output when the probe is stopped after the connect limit.",
+            "status": "covered"
+          },
+          {
             "id": "failure-refuse-malformed-request",
             "kind": "failure",
             "description": "Refuse unknown verbs, other protocol versions, invalid slugs or SHAs, unpublished SHAs, unprepared worktrees, and non-serve commands on the forced key with exit 2.",

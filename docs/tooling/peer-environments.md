@@ -193,6 +193,25 @@ ssh-add -L | grep ' peer-env$' >| ~/.ssh/peer-env.pub.new \
 The macOS sshd drop-in from `docs/automation/macos-home-ssh.md` already
 limits logins to the chezmoi user with key-only authentication.
 
+### macOS peer prerequisites
+
+macOS privacy protection (TCC) stops sshd from reading Desktop, Documents, and
+Downloads, so a peer whose checkout is in one of them cannot start `serve`
+until its owner allows it. The key is accepted and the connection works, then
+the forced command fails with `Operation not permitted` and exit 126. The probe
+reports `serve-missing` with a detail that starts
+`peer could not run assets/peer-env serve (exit 126)`.
+
+Fix it on the Mac in one of two ways:
+
+- In System Settings > General > Sharing > Remote Login (i), turn on "Allow
+  full disk access for remote users". A macOS update can turn this off without
+  notice, so check it first when a working Mac peer starts failing this way.
+- Keep the checkout outside those folders, then update the path in the
+  `authorized_keys` line and `repo` in each client's config.
+
+Confirm from another machine with `./assets/peer-env probe --fresh`.
+
 ### Native Windows client prerequisites
 
 Use 64-bit Python 3.10 or newer, Git for Windows, and Windows OpenSSH Client.
@@ -477,9 +496,9 @@ owns both machines.
 | :--- | :--- | :--- | :--- |
 | `reachable` | Identity exchanged through the forced command; tools present. | none; run the commands | none |
 | `reachable (unrestricted)` | Identity exchanged, but through an ordinary key. | `not verified on <platform>: peer unreachable (unrestricted key)` | Install the restricted key, or set `allow_unrestricted` knowingly. |
-| `unreachable` | Connect timeout, refused, no route, or host-key failure. | `not verified on <platform>: peer unreachable` | Wake the machine or accept its host key. |
+| `unreachable` | Connect timeout, refused, no route, or host-key failure, reported in ssh's own words. A detail that starts with `timeout after` means the helper stopped ssh 10 seconds past the connect timeout. That limit covers the connection, handshake, and key exchange, so the stall was in name lookup, a proxy, authentication, or the remote command. | `not verified on <platform>: peer unreachable` | Wake the machine or accept its host key. For `timeout after`, check the client's SSH agent and the peer's sshd. |
 | `auth-failed` | ssh exited 255 with `Permission denied`, or the detail starts with `local agent could not sign` because authentication failed or timed out while the WSL2 agent listed keys but did not sign. | `not verified on <platform>: peer unreachable` | For `local agent could not sign`, check Pageant and `wsl-ssh-pageant` on Windows. Otherwise fix `identity_file` or the `authorized_keys` line; see [SSH setup](#ssh-setup). |
-| `serve-missing` | The connection worked but no identity line came back. | `not verified on <platform>: peer unreachable` | The peer checkout lacks `assets/peer-env` or is behind `main`; pull it there. |
+| `serve-missing` | The connection worked but no identity line came back. | `not verified on <platform>: peer unreachable` | For `(exit 126)`, the peer found the helper but was not allowed to run it: if a Mac says `Operation not permitted`, see [macOS peer prerequisites](#macos-peer-prerequisites); otherwise check the file's permissions. Otherwise the peer checkout lacks `assets/peer-env` or is behind `main`; pull it there. |
 | `protocol-mismatch` | The peer speaks a different `peer-env/N` or lacks `run-lifecycle-v1`. | `not verified on <platform>: peer unreachable` | Land the change and update the peer's installed `main` server first. |
 | `platform-mismatch` | The peer reports a different platform than configured. | `not verified on <platform>: peer unreachable` | Fix the config entry. |
 | `tools-missing` | git or a Python interpreter is missing on the peer's scrubbed PATH, or `pwsh` on a Windows peer. | `not verified on <platform>: peer unreachable` | Install them, or extend the PATH list in `serve`. |
