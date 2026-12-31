@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "format": "dotfiles-inactive-specialist-composition",
+  "issue": "dots-366p",
+  "consumerCommit": "23f09693bca8cfb9b4db147bcdf684cee369fd32",
+  "reference": {"version": "v2.4.5", "commit": "891bb1ba27226896e237752663fa4d9e5067ed1d"},
+  "loaderEvidence": {"path": "metadata/loader-evidence.json", "sha256": "f8e64b317049e6b542f7131c80aa0fee3959b08421020b7d140c28029a190a6b"},
+  "orderedDocuments": [
+    {"stage": "global-root-documents", "scope": "global-config-directory", "paths": ["overlays/global-root.jsonc.source"], "basis": "frozen global JSONC; full projection excluding the two specialist legacy entries; reasoningEffort becomes variant"},
+    {"stage": "global-markdown", "scope": "global-config-directory", "paths": ["config-root/agents/agent-engineer.md", "config-root/agents/special-builder.md", "overlays/plan-reviewer.md.source"], "publicReferences": ["private_dot_config/opencode/agents/beads-issue-author.md"]},
+    {"stage": "explicit-host-overlay", "scope": "explicit-file", "paths": ["overlays/host-effective-agents.jsonc.source"], "laterMechanism": "OPENCODE_CONFIG", "operatorSuppliedValue": "must-not-overwrite"},
+    {"stage": "dotfiles-project-documents", "scope": "dotfiles-project-directory", "paths": ["overlays/dotfiles-project.jsonc.source"], "basis": "full frozen project JSONC projection; only specialist positive shell rules become ask; effort variants and explicit Claude Agent reviewer selection"},
+    {"stage": "project-markdown", "scope": "dotfiles-project-directory", "paths": [], "publicReferences": [".opencode/agents/beads-backlog-manager.md", ".opencode/agents/dotfiles-reviewer.md"]}
+  ],
+  "publicReferences": [
+    {"path": ".opencode/instructions/mcp-usage.md", "sha256": "dee53c6c4fc48c82f857d39d1f0636d5fb91c5a01480afe86e96fb0127cde90a"},
+    {"path": ".opencode/instructions/beads-plan-handoff.md", "sha256": "84fcfa786145d53d1757f3de43cc807665c85d4646f54a338d4e81856377832c"},
+    {"path": ".opencode/instructions/beads-backlog-workflow.md", "sha256": "080955bb458a35343dcc2b42502d7c41da93671d6acc1e933f181ffd6c731b8d"},
+    {"path": "private_dot_config/opencode/agents/plan-reviewer.md", "sha256": "9a5d4d3e50394631ec6bd18597b6d85576953c5d5aa9ea1de3d197e1dc53ca20"},
+    {"path": "private_dot_config/opencode/agents/beads-issue-author.md", "sha256": "8bd8644b7d629a86169d865e567905149dcbca46a698b8c6358d738bb2661dcf"},
+    {"path": ".opencode/agents/beads-backlog-manager.md", "sha256": "15a8e62e4e1f632ae7fbf0b369a3da5cd959d7ba2526be617e4865b46633d1b2"},
+    {"path": ".opencode/agents/dotfiles-reviewer.md", "sha256": "ab2e67a1723236b06d9463964c80b4c5fc8bd063a8ba789f26cb750b35f37c65"},
+    {"path": "private_dot_config/opencode/prompts/plan-agent.md", "sha256": "8b176d3246a3fa835fabc329619d24936a3f9bc16e2e05df4416d05f20d3e629"},
+    {"path": "private_dot_config/opencode/prompts/plan-gpt-xhigh-agent.md", "sha256": "6ba1aea2fadb86bcc18874873633f1c3d292df40d8e43fd84684591fa5389e5f"},
+    {"path": ".opencode/prompts/build.md", "sha256": "b8685b51eeed00698eb3ab8bf9d4e231c4478fa4254364ace9d55abc6423903d"}
+  ],
+  "frozenInputs": [
+    {"path": "private_dot_config/opencode/opencode.jsonc.source", "sha256": "1bceb0c3b4ede57c43c15906c5c21f7a0ff4fad737cca7d7575b13030aeac90d"},
+    {"path": ".opencode/opencode.jsonc.source", "sha256": "6a4f101f255b21fe91ceba169d6d134617996ed8c2579ab7d39665087ed672eb"},
+    {"path": "private_dot_config/opencode/opencode-profile.sh.source", "sha256": "43268b47b638fbeb2b65223c1f25552879c00e4c24376e8fc68e3aaf2c64ef75"},
+    {"path": "private_dot_config/opencode/opencode-sync-workspace-overrides.sh.source", "sha256": "71db32cdb622ac39f41959d8a2bf209b9e8a67421fd43dfabba0e18d1c7f1d11"}
+  ],
+  "models": {
+    "plan": "openai/gpt-6.1-sol#high",
+    "build": "openai/gpt-6.1-sol#high",
+    "Plan-Trial": "openai/gpt-6.1-sol#high",
+    "plan-GPT-xhigh": "openai/gpt-6.1-sol#xhigh",
+    "agent-engineer": "openai/gpt-6.1-sol#xhigh",
+    "special-builder": "openai/gpt-6.1-sol#xhigh",
+    "plan-reviewer": "openai/gpt-6-astra#high",
+    "beads-issue-author": "opencode-go/qwen3.7-plus",
+    "beads-backlog-manager": "opencode-go/qwen3.7-plus",
+    "dotfiles-reviewer": "claude-agent/claude-opus-5-5#high"
+  },
+  "defaultDepth": 1,
+  "fileReferenceContexts": {
+    "global-root-documents": "intended global config root; relative prompt tokens retain the frozen global document context",
+    "dotfiles-project-documents": "intended dotfiles .opencode root; relative prompt/instruction tokens retain the frozen project document context",
+    "offlineResolution": "only exact hashed publicReferences; no live home/XDG resolution",
+    "deployment": "not directly loadable from this inactive directory; preserve document contexts and revalidate relocated source paths before any separately authorized use"
+  },
+  "normalizedTables": {
+    "implementation": "tests/support/opencode_v2_specialist_intake.py:compose",
+    "scope": "consumer-only ordered source tables; no native policy engine or live layers",
+    "hashEncoding": "sha256 of UTF-8 JSON with sorted keys and comma/colon separators; permission array order retained",
+    "globalPermissionRowCount": 221,
+    "globalPermissionsSha256": "fbd37cba2a253860641834532cbc594199e9d3e31b7bf121c716bde635d2aa47",
+    "rows": [
+      {"id":"Plan-Trial","mode":"primary","bodySha256":"8b176d3246a3fa835fabc329619d24936a3f9bc16e2e05df4416d05f20d3e629","permissionRowCount":30,"permissionsSha256":"867293b40dc03784f95f1b3c928b8b0844a491460f522dd3eac78d0185d3e4c2","documents":["dotfiles-project-documents"]},
+      {"id":"agent-engineer","mode":"primary","bodySha256":"ae2a54a940379a8944aad883e920095fb22e7d1b28c54dc86ea8789b3a69f71f","permissionRowCount":77,"permissionsSha256":"9458d15b6f980169cae9b08e6c4bd0f0ca322e87fe897bcb546299ec15f483a0","documents":["global-markdown:agent-engineer","explicit-host-overlay","dotfiles-project-documents"]},
+      {"id":"beads-backlog-manager","mode":"subagent","bodySha256":"2172c5119e558b8fa36524beeecfcdb457b40cc822ddead07a020eab77f4a45a","permissionRowCount":56,"permissionsSha256":"662dcb2ac953cc4a96477fe0ae4a45cd82a99acf0dea45385fbd64f753034f63","documents":["explicit-host-overlay","project-markdown:beads-backlog-manager"]},
+      {"id":"beads-issue-author","mode":"subagent","bodySha256":"4588c4a2f0d8c1344c62b5629959b116ae96f1beb6a9377f297610923279a0e2","permissionRowCount":38,"permissionsSha256":"a664228f3b7d22b3114aa6d403d742cacb3d38aa35df182f57ed300ce7cd31bd","documents":["global-markdown:beads-issue-author","explicit-host-overlay"]},
+      {"id":"build","mode":"primary","bodySha256":"b8685b51eeed00698eb3ab8bf9d4e231c4478fa4254364ace9d55abc6423903d","permissionRowCount":67,"permissionsSha256":"cfcd8b88495adbe2e9885dc33394d975d177a4378aab1b5d8dcd251e3eaeb12b","documents":["global-root-documents","explicit-host-overlay","dotfiles-project-documents"]},
+      {"id":"dotfiles-reviewer","mode":"subagent","bodySha256":"a04a9943feb890c31f794711e911b21ef2931e8a7f8d43870f1d87002e593a83","permissionRowCount":8,"permissionsSha256":"41859f2044c6123e7888459ff37cf7fb1dba3982820fbb05c4f7f46114d85dda","documents":["dotfiles-project-documents","project-markdown:dotfiles-reviewer"]},
+      {"id":"plan","mode":"primary","bodySha256":"8b176d3246a3fa835fabc329619d24936a3f9bc16e2e05df4416d05f20d3e629","permissionRowCount":29,"permissionsSha256":"d8a6fa6fa471f86a23f1e920d3dc5e48291959f9a60b5a8d3a6ef032f50d8944","documents":["global-root-documents","explicit-host-overlay","dotfiles-project-documents"]},
+      {"id":"plan-GPT-xhigh","mode":"primary","bodySha256":"6ba1aea2fadb86bcc18874873633f1c3d292df40d8e43fd84684591fa5389e5f","permissionRowCount":31,"permissionsSha256":"cdd6c7eb4992e641c0e163fde58093b17692db55333df9a7a7d74e3851c9d28d","documents":["global-root-documents","explicit-host-overlay","dotfiles-project-documents"]},
+      {"id":"plan-reviewer","mode":"subagent","bodySha256":"3e48a0a35c3dda78ed6677d8b392b7f72fddcfbf27cb235c2530eff9f30626bd","permissionRowCount":51,"permissionsSha256":"d4b33aa9c61c116262ea14330b9310e0294c6a576f772232fd50721dba665784","documents":["global-markdown:plan-reviewer","explicit-host-overlay"]},
+      {"id":"special-builder","mode":"primary","bodySha256":"987ef3197139a563663790be742e69dfe3a6b7640e60e709b248af8f3d7848ea","permissionRowCount":77,"permissionsSha256":"9458d15b6f980169cae9b08e6c4bd0f0ca322e87fe897bcb546299ec15f483a0","documents":["global-markdown:special-builder","explicit-host-overlay","dotfiles-project-documents"]}
+    ]
+  },
+  "auto": "settle ordinary pending asks once; configured denies remain denies; no session overrides synthesized",
+  "routes": {
+    "default": {"OPENCODE_CONFIG_DIR": null, "preparedStream": "offline-consumer-table-only", "activeConfigurationChanged": false},
+    "composed": {"status": "blocked", "reason": "captured legacy helper does not prove native Markdown plus explicit host overlay source order", "Plan-Trial": "unsupported-default-only"}
+  },
+  "qualification": {
+    "content": "independently-pinned-committed-subset",
+    "composition": "source-qualified-declared-recipe-offline-composition-only",
+    "nativePolicyEngine": "not-executed",
+    "modelCatalog": "unverified",
+    "higherLayers": "unknown-managed-content-session-and-other-layers-not-assumed-absent",
+    "runtime": "unverified",
+    "nativeLivePromptfoo": "unavailable-no-legacy-fallback",
+    "installableAggregate": "withheld",
+    "operationalReady": false,
+    "registrationAllowed": false,
+    "activationAllowed": false
+  }
+}

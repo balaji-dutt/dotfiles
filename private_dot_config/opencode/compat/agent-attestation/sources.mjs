@@ -6,6 +6,12 @@ import { run } from '../../attestation/shared/process.mjs';
 import { digest, portable } from '../../attestation/shared/records.mjs';
 
 const MIB = 1024 * 1024;
+const INTAKE = 'configs/opencode-v2/macos-2.4.5/specialist-intake/';
+const OWNER_MANIFEST = 'acadacb02b5cc7f4a9339139ecc22fdfd2e8a614dce144b5c068d0ea3e515872';
+const DELIVERY = '2b25ddf1fab5d056a6819af59d8ec5176b9cc90a';
+const GENERATOR = 'e5c3140552da31b99e553acb0a49899a66c55d57';
+const REFERENCE = '891bb1ba27226896e237752663fa4d9e5067ed1d';
+const nativeGenerated = text => /# generated-by: agentic-tooling opencode-v2/.test(text);
 const absent = error => error?.code === 'ENOENT';
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = () => { throw new Error('source-unavailable'); };
@@ -88,7 +94,25 @@ export function markdownBody(text) {
   if (!text.startsWith('---\n') && !text.startsWith('---\r\n')) return text.trim();
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
   if (!match) return undefined;
-  const lines = match[1].split(/\r?\n/);
+  let lines = match[1].split(/\r?\n/);
+  if (nativeGenerated(match[1])) {
+    if (lines.some(line => line.trim() && !/^\s*#/.test(line) && !/^ /.test(line) && !/^(?:description|mode|permissions):/.test(line))) return undefined;
+    const start = lines.indexOf('permissions:');
+    if (start < 0 || lines.filter(line => line === 'permissions:').length !== 1) return undefined;
+    let end = start + 1, rows = 0;
+    while (end < lines.length && /^ /.test(lines[end])) {
+      if (!/^  - action: (?:edit|shell|webfetch|websearch_cited|codesearch|subagent)$/.test(lines[end]) ||
+          !/^    resource: (?:"(?:[^"\\]|\\.)*"|[A-Za-z][\w-]*)$/.test(lines[end + 1] ?? '') ||
+          !/^    effect: (?:allow|ask|deny)$/.test(lines[end + 2] ?? '')) return undefined;
+      if (lines[end + 1].slice(14).startsWith('"')) {
+        try { JSON.parse(lines[end + 1].slice(14)); } catch { return undefined; }
+      }
+      end += 3;
+      if (++rows > 64) return undefined;
+    }
+    if (!rows) return undefined;
+    lines = [...lines.slice(0, start), ...lines.slice(end)];
+  }
   const levels = [{ indent: 0, keys: new Set() }];
   let previousIndent = 0, previousMap = false;
   for (const line of lines) {
@@ -122,6 +146,7 @@ export function markdownBody(text) {
 
 export function createSourceResolver(ctx, {
   env = process.env, execute = run, io = fs,
+  preparedSources = ctx.options?.preparedSources,
   configDirectory = fileURLToPath(new URL('../../', import.meta.url)), warn = () => {},
 } = {}) {
   let disposed = false;
@@ -375,6 +400,83 @@ export function createSourceResolver(ctx, {
     const manifestFile = path.join(owner, '.agentic-tooling', 'generated-manifest.json');
     const manifestBytes = await read(manifestFile, 4 * MIB, true);
     let pair = { sourceDefinition: definition, sourceDigest: digest(source) };
+    const native = nativeGenerated(text);
+    let preparedPair;
+    if (native) {
+      const exactKeys = (value, keys) => object(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+      const hex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+      const reference = value => exactKeys(value, ['version', 'commit']) && value.version === 'v2.4.5' && value.commit === REFERENCE;
+      const manifestRef = value => exactKeys(value, ['path', 'sha256']) && value.path === INTAKE + 'metadata/preparation-manifest.json' && value.sha256 === OWNER_MANIFEST;
+      if (!exactKeys(preparedSources, ['path', 'sha256']) || preparedSources.path !== INTAKE + 'metadata/source-map.json' || !hex(preparedSources.sha256) ||
+          !['agent-engineer', 'special-builder'].includes(agentID) || definition !== INTAKE + `config-root/agents/${agentID}.md`) fail();
+      const metadata = async (rel, expected) => {
+        spend();
+        const bytes = await read(path.join(root, rel), 4 * MIB, false, true, true);
+        if (digest(bytes) !== 'sha256:' + expected) fail();
+        const raw = bytes.toString('utf8');
+        JSON.parse(raw);
+        return parseJsonc(raw);
+      };
+      const map = await metadata(preparedSources.path, preparedSources.sha256);
+      if (!exactKeys(map, ['schemaVersion', 'format', 'ownerDeliveryCommit', 'reference', 'ownerManifest', 'intake', 'files']) ||
+          map.schemaVersion !== 1 || map.format !== 'dotfiles-native-source-map' || map.ownerDeliveryCommit !== DELIVERY ||
+          !reference(map.reference) || !manifestRef(map.ownerManifest) || !exactKeys(map.intake, ['path', 'sha256']) ||
+          map.intake.path !== INTAKE + 'metadata/intake.json' || !hex(map.intake.sha256) || !Array.isArray(map.files) || map.files.length !== 2) fail();
+      const ownerManifest = await metadata(map.ownerManifest.path, OWNER_MANIFEST);
+      const intake = await metadata(map.intake.path, map.intake.sha256);
+      if (!object(ownerManifest) || ownerManifest.schemaVersion !== 1 || ownerManifest.generator !== 'agentic-tooling' ||
+          ownerManifest.format !== 'opencode-v2-preparation' || !reference(ownerManifest.reference) ||
+          !Array.isArray(ownerManifest.outputs) || ownerManifest.outputs.length !== 55 ||
+          !exactKeys(intake, ['schemaVersion', 'format', 'owner', 'payloadRoot', 'files', 'operationalReady', 'registrationAllowed', 'activationAllowed', 'nativeLivePromptfoo']) ||
+          intake.schemaVersion !== 1 || intake.format !== 'dotfiles-native-specialist-intake' ||
+          !exactKeys(intake.owner, ['deliveryCommit', 'generatorCommit', 'reference', 'manifest']) ||
+          intake.owner.deliveryCommit !== DELIVERY || intake.owner.generatorCommit !== GENERATOR || !reference(intake.owner.reference) ||
+          !manifestRef(intake.owner.manifest) || intake.payloadRoot !== INTAKE + 'config-root' ||
+          intake.operationalReady !== false || intake.registrationAllowed !== false || intake.activationAllowed !== false ||
+          intake.nativeLivePromptfoo !== 'unavailable-no-legacy-fallback' || !Array.isArray(intake.files) || intake.files.length !== 22) fail();
+      const unique = (rows, key) => {
+        const seen = new Set();
+        for (const row of rows) {
+          spend();
+          if (!object(row) || !portable(row[key]) || seen.has(row[key])) fail();
+          seen.add(row[key]);
+        }
+      };
+      unique(map.files, 'path'); unique(intake.files, 'path'); unique(ownerManifest.outputs, 'path');
+      const skillCounts = new Map([['prompt-engineer', 4], ['prompt-optimizer', 3], ['skill-creator', 3],
+        ['skill-reviewer', 2], ['plugin-developer', 3], ['prompt-evaluator', 5]]);
+      for (const row of intake.files) {
+        const rel = row.path.slice((INTAKE + 'config-root/').length);
+        if (row.path !== INTAKE + 'config-root/' + rel || !portable(rel) || rel.split('/').includes('..')) fail();
+        const output = ownerManifest.outputs.find(output => output.path === 'reference-v2.4.5/' + rel);
+        if (!output || row.ownerOutputPath !== output.path || row.source !== output.source ||
+            row.sourceDigest !== 'sha256:' + output.sourceDigest || row.digest !== 'sha256:' + output.digest) fail();
+        if (row.kind === 'agent') {
+          if (!/^agents\/(?:agent-engineer|special-builder)\.md$/.test(rel)) fail();
+        } else {
+          const skill = /^skills\/([^/]+)\//.exec(rel)?.[1];
+          if (row.kind !== 'skill' || !skillCounts.has(skill)) fail();
+          skillCounts.set(skill, skillCounts.get(skill) - 1);
+        }
+      }
+      if ([...skillCounts.values()].some(count => count !== 0)) fail();
+      for (const id of ['agent-engineer', 'special-builder']) {
+        const destination = INTAKE + `config-root/agents/${id}.md`, output = `reference-v2.4.5/agents/${id}.md`;
+        const row = map.files.find(row => row.path === destination);
+        const adopted = intake.files.find(row => row.path === destination);
+        const emitted = ownerManifest.outputs.find(row => row.path === output);
+        if (!exactKeys(row, ['path', 'outputPath', 'source', 'sourceDigest', 'digest']) || !adopted || !emitted ||
+            row.outputPath !== output || row.source !== `agents/${id}.yaml` || emitted.source !== row.source ||
+            !hex(emitted.sourceDigest) || !hex(emitted.digest) || row.sourceDigest !== 'sha256:' + emitted.sourceDigest || row.digest !== 'sha256:' + emitted.digest ||
+            adopted.kind !== 'agent' || adopted.ownerOutputPath !== output || adopted.source !== row.source ||
+            adopted.sourceDigest !== row.sourceDigest || adopted.digest !== row.digest) fail();
+        if (id === agentID) {
+          if (digest(source) !== row.digest) fail();
+          preparedPair = { sourceDefinition: row.source, sourceDigest: row.sourceDigest };
+        }
+      }
+      pair = preparedPair;
+    }
     if (manifestBytes) {
       if (path.relative(root, await step(io.realpath(manifestFile))).split(path.sep).join('/') !== '.agentic-tooling/generated-manifest.json') fail();
       const manifestText = manifestBytes.toString('utf8');
@@ -388,6 +490,7 @@ export function createSourceResolver(ctx, {
       }
       if (matches.length > 1) fail();
       if (matches.length) {
+        if (native) fail();
         const entry = matches[0];
         if (entry.kind !== 'agent' || !portable(entry.source) || !/^sha256:[a-f0-9]{64}$/.test(entry.sourceDigest ?? '')) fail();
         pair = { sourceDefinition: entry.source, sourceDigest: entry.sourceDigest };

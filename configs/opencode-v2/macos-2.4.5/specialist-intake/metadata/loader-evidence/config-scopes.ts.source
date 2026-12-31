@@ -1,0 +1,10 @@
+        const globalSupplementary = sources.global
+          ? yield* loadDirectory(sources.global, references).pipe(Effect.orDie)
+          : []
+        const projectSupplementary = yield* Effect.forEach(
+          sources.project.filter((root) => root.present),
+          (root) => loadDirectory(root.path, references),
+        ).pipe(
+          Effect.orDie,
+          Effect.map((entries) => entries.flat()),
+        )

@@ -8,7 +8,20 @@
   "operationalAggregate": "withheld",
   "activationAllowed": false,
   "integrated": false,
-  "provenance": "input-manifest.json pins full commits, original public paths, Git blobs and exact-byte SHA256; source copies are inert .source files",
+  "provenance": "input-manifest.json and source-inputs remain the frozen historical packet. Current consumer source qualification uses specialist-intake/metadata/intake.json and source-documents.json against consumer 23f09693bca8cfb9b4db147bcdf684cee369fd32; this does not rewrite historical or owner readiness flags.",
+  "consumerQualification": {
+    "ownerDeliveryCommit": "2b25ddf1fab5d056a6819af59d8ec5176b9cc90a",
+    "ownerManifestSha256": "acadacb02b5cc7f4a9339139ecc22fdfd2e8a614dce144b5c068d0ea3e515872",
+    "generatorCommit": "e5c3140552da31b99e553acb0a49899a66c55d57",
+    "content": "source-qualified: 22 byte-unchanged files, two native bases plus six whole bundles (20 skill files); bundle-content hold closed",
+    "modelsAndVariants": "source-qualified for all REQUIRED10DF rows by specialist-intake/metadata/source-documents.json; catalog/account/runtime unverified",
+    "orderedComposition": "source-qualified declared default stream and synthetic composition fixtures only; nine pinned public 2.4.5 loader fragments, 112 lines, with one upstream MIT notice for those fragments only",
+    "bodyModeAndPolicy": "exact per-row normalized body/mode and permission order/count/hash tables in source-documents.json; canonical specialist rows once; no native policy engine execution",
+    "nativeLivePromptfoo": "unavailable; no SDK/legacy fallback or live PASS; not a missing-content hold",
+    "ownerReadiness": "unchanged: all 15 owner operational rows blocked and aggregate withheld; consumer source qualification is a separate dimension",
+    "runtime": "unverified; unknown managed/content/higher layers not assumed absent",
+    "checks": ["tests.test_opencode_v2_specialist_intake", "tests/support/opencode_compat/attestation-prepared-sources.test.mjs"]
+  },
   "requiredSet": "REQUIRED10DF",
   "requiredIdentities": ["plan", "plan-GPT-xhigh", "build", "agent-engineer", "special-builder", "plan-reviewer", "beads-issue-author", "beads-backlog-manager", "dotfiles-reviewer", "Plan-Trial"],
   "statusMeaning": {
@@ -17,7 +30,7 @@
     "explicitly-deferred": "An explicit user-approved exclusion with its scope recorded; no required identity or shared-host repository has been excluded."
   },
   "selectedRepresentation": {
-    "default": "Retain complete legacy agent/config and Markdown declarations through selected 2.4.5 normalization where source-compatible; do not blanket-convert to native individual definitions.",
+    "default": "One unchanged native Markdown base per imported specialist; retain the other eight complete dotfiles-owned definitions/prompts with narrowly projected variant/model fields. No duplicate specialist JSONC body or canonical permission rows.",
     "publicSource": "anomalyco/opencode@891bb1ba27226896e237752663fa4d9e5067ed1d",
     "evidence": ["packages/core/src/config/normalize.ts#normalize", "packages/core/src/v1/config/migrate.ts#migrateAgent", "packages/core/src/v1/config/migrate.ts#normalizeAction", "packages/core/src/v1/config/migrate.ts#migrateModel"],
     "sourceCompatible": ["legacy agent map migrates to agents and prompt to system", "legacy permission objects preserve entry order; bash maps to shell, task to subagent, write/patch/apply_patch to edit", "legacy plugin tuples and providers have normalization paths", "model selection preserves provider/model plus valid variant; six Go model limits have a migrateModel path"],
@@ -25,83 +38,90 @@
   },
   "sharedRuleIntent": {
     "source": ["private_dot_config/opencode/opencode.jsonc", ".opencode/opencode.jsonc", "configs/opencode-v2/source/consumer-contract.jsonc"],
-    "order": "Retain global then declaring agent/project composition inputs and their original rule order. Scalar/map composition and Markdown specialist bash: ask must be resolved before native policy equivalence is claimed.",
+    "order": "Source-qualified declared stream: global documents, global Markdown, explicit host overlay, dotfiles project documents, project Markdown. Exact source paths/scopes/pins and normalized rule tables live in specialist-intake/metadata/source-documents.json; runtime/higher layers unverified.",
     "externalDirectory": "Explicit unmatched ask, trusted ~/Documents/development/** allow, then sensitive-root denies; do not replace with universal allow or deny.",
     "sensitiveRoots": ["~/.ssh", "~/.aws", "~/.ansible", "~/.gnupg", "~/.kube", "~/.docker", "~/.azure", "~/.config/gh", "~/.config/gcloud", "~/.local/share/keyrings", "~/.password-store", "~/.1password"],
     "dotenv": "Read wildcard allow, *.env and *.env.* deny, *.env.example read exception; build/edit exceptions remain those of their own declaration, not a synthesized global exception.",
     "delegation": "Preserve named targets and unmatched deny/ask intent, including reviewers' leaf restrictions. No inferred blanket intersection or implicit parent-model fallback.",
-    "child": "Required evidence: effective parent/child inheritance, explicit child model precedence and depth behavior on 2.4.5. The frozen historical contract records full-parent native inheritance versus deny/external-only v1 copying and native depth default 1; this packet does not waive the delta.",
+    "child": "Pinned source distinguishes explicit parent SESSION permission inheritance from parent AGENT permissions, which are not copied. Default depth is 1; explicit child models are retained. Default CLI/--auto does not synthesize wildcard session overrides. Actual native runtime behavior remains unverified; frozen full-parent wording is historical, not the current source contract.",
     "actions": "Keep integration.use, mcp.use, individual MCP actions, skill versus skill.use, plugin loading and subagent actions distinct. Legacy rename support alone does not establish policy equivalence.",
-    "operationalEvidence": "missing; no real merged policy, installed inputs or enabled review-loop evidence"
+    "auto": "--auto settles ordinary pending asks once; configured reviewer denies remain denies. No new no-auto gate or session override.",
+    "operationalEvidence": "offline source/synthetic composition qualified; no real merged native policy, installed inputs or enabled review-loop evidence"
   },
   "rows": [
     {
       "id": "plan", "required": true, "owner": "dotfiles",
+      "variant": "high", "sourceQualified": true, "syntheticCompositionQualified": true, "runtimeVerified": false,
       "source": ["private_dot_config/opencode/opencode.jsonc#/agent/plan", "private_dot_config/opencode/prompts/plan-agent.md", ".opencode/opencode.jsonc#/agent/plan"],
       "representation": "complete legacy inline declaration plus separate prompt; 2.4.5 normalization candidate",
       "model": "openai/gpt-6.1-sol", "effort": "high", "sampling": "not explicitly declared; no new temperature/top_p assumed",
       "ruleIntent": "read-only planning; sharedRuleIntent plus edit deny; project Beads mutation denies and CBM indexing ask",
       "delegation": {"hostDefault": "deny", "hostAllow": [], "projectDefault": "deny", "projectAllow": ["dotfiles-reviewer"]},
-      "child": "named reviewer only; sharedRuleIntent.child unresolved",
+      "child": "named reviewer only; SESSION-only inheritance source-qualified; runtime unverified",
       "skills": "normal global/project skill discovery closure not assembled or activated",
-      "provenance": "mainCommit; prompt hash in input-manifest references; collector source-layout decision required",
-      "evidence": "source normalization path supported; actual effort semantics and effective inherited policy unverified",
-      "status": "blocked", "blockers": ["model-effort-evidence", "effective-policy", "source-layout"]
+       "provenance": "committed public prompt reference and complete projected declaration pinned by source-documents.json; not native-host discovery",
+       "evidence": "model/variant, body/mode and ordered permissions source-qualified; runtime catalog/effort and effective policy unverified",
+       "status": "blocked", "blockers": ["runtime-model-variant", "effective-policy"]
     },
     {
       "id": "plan-GPT-xhigh", "required": true, "owner": "dotfiles",
+      "variant": "xhigh", "sourceQualified": true, "syntheticCompositionQualified": true, "runtimeVerified": false,
       "source": ["private_dot_config/opencode/opencode.jsonc#/agent/plan-GPT-xhigh", "private_dot_config/opencode/prompts/plan-gpt-xhigh-agent.md", ".opencode/opencode.jsonc#/agent/plan-GPT-xhigh"],
       "representation": "complete legacy inline declaration plus separate prompt; 2.4.5 normalization candidate",
       "model": "openai/gpt-6.1-sol", "effort": "xhigh", "sampling": "not explicitly declared",
       "ruleIntent": "read-only planning; edit deny and Beads mutation denies; CBM indexing ask; sharedRuleIntent",
       "delegation": {"hostDefault": "deny", "hostAllow": ["plan-reviewer"], "projectDefault": "deny", "projectAllow": ["plan-reviewer", "dotfiles-reviewer"]},
-      "child": "independent named review; depth/inheritance evidence missing",
+      "child": "independent named review; depth 1 and SESSION-only inheritance source-qualified; runtime unverified",
       "skills": "discovery closure not assembled",
-      "provenance": "mainCommit; exact prompt reference pinned; collector source-layout decision required",
-      "evidence": "legacy normalization available; no runtime model or effort proof",
-      "status": "blocked", "blockers": ["model-effort-evidence", "effective-policy", "source-layout"]
+       "provenance": "committed public prompt reference and complete projected declaration pinned by source-documents.json; not native-host discovery",
+       "evidence": "model/variant, body/mode and ordered permissions source-qualified; no runtime model/effort proof",
+       "status": "blocked", "blockers": ["runtime-model-variant", "effective-policy"]
     },
     {
       "id": "build", "required": true, "owner": "dotfiles consumer; canonical build projection remains agentic-tooling-owned",
+      "variant": "high", "sourceQualified": true, "syntheticCompositionQualified": true, "runtimeVerified": false,
       "source": ["private_dot_config/opencode/opencode.jsonc#/agent/build", ".opencode/opencode.jsonc#/agent/build", ".opencode/prompts/build.md"],
       "representation": "retain host inline prompt and project file override; legacy normalization candidate; no canonical build replacement",
       "model": "openai/gpt-6.1-sol", "effort": "high", "sampling": "not explicitly declared",
       "ruleIntent": "editing allowed with source dotenv denies; preserve ordered project grants/denies and sharedRuleIntent",
       "delegation": {"hostDefault": "not-explicitly-declared", "projectDefault": "deny", "projectAllow": ["dotfiles-reviewer", "beads-issue-author", "beads-backlog-manager"]},
-      "child": "parent/child policy delta remains required evidence",
+       "child": "explicit parent SESSION rules inherit; parent AGENT permissions are not copied; native runtime unverified",
       "skills": "project/global closure not assembled",
-      "provenance": "mainCommit; two prompt declarations need collector ambiguity/layout decision, not a silent source choice",
-      "evidence": "source-compatible declaration path; frozen owner build row remains blocked",
-      "status": "blocked", "blockers": ["model-effort-evidence", "effective-policy", "source-layout", "child-session-delta"]
+       "provenance": "declared ordered stream resolves host body then project prompt from exact committed public references; no native-host discovery or whole-overlay source-pair proof",
+       "evidence": "model/variant, complete body/mode and ordered permissions source-qualified; frozen owner build row remains blocked",
+       "status": "blocked", "blockers": ["runtime-model-variant", "effective-policy", "runtime-child-session"]
     },
     {
       "id": "agent-engineer", "required": true, "owner": "agentic-tooling bodies/bundles; dotfiles consumer overlays",
-      "source": ["configs/opencode-v2/prepared/owner/agents/agent-engineer.md", "private_dot_config/opencode/opencode.jsonc#/agent/agent-engineer", ".opencode/opencode.jsonc#/agent/agent-engineer"],
-      "representation": "canonical prepared native base remains reference-only; no substitution with active v1 generated Markdown; operational emission withheld",
+      "variant": "xhigh", "sourceQualified": true, "syntheticCompositionQualified": true, "runtimeVerified": false,
+       "source": ["configs/opencode-v2/macos-2.4.5/specialist-intake/config-root/agents/agent-engineer.md", "configs/opencode-v2/macos-2.4.5/specialist-intake/overlays/host-effective-agents.jsonc.source", "configs/opencode-v2/macos-2.4.5/specialist-intake/overlays/dotfiles-project.jsonc.source"],
+       "representation": "one byte-unchanged native Markdown base from owner 2b25ddf1; separate inactive consumer model/permission overlays; no duplicate JSONC base",
       "model": "openai/gpt-6.1-sol", "effort": "xhigh", "sampling": "not explicitly declared in selected consumer overlay",
-      "ruleIntent": "specialist shell ask must not become project auto-allows; edit dotenv denies; sharedRuleIntent",
+      "ruleIntent": "canonical rows once; global unmatched delegation ask plus plan-reviewer allow; project unmatched deny plus exact four delegates; only specialist positive project shell entries projected to ask; dotenv denies retained",
       "delegation": {"hostDefault": "ask", "hostAllow": ["plan-reviewer"], "projectDefault": "deny", "projectAllow": ["plan-reviewer", "dotfiles-reviewer", "beads-issue-author", "beads-backlog-manager"]},
-      "child": "canonical no nested-subagent intent and consumer depth/inheritance require operational mapping",
-      "skills": {"retainedReferenceOnly": ["prompt-engineer", "prompt-optimizer", "skill-creator", "skill-reviewer"], "withheld": ["plugin-developer", "prompt-evaluator"], "v1OrFragmentFallback": false},
-      "provenance": "subset manifest exact prepared path/digest and canonical source pair; existing collector cannot infer that pair from this preparation layout",
-      "evidence": "frozen owner policy/model/inert-overlay/skill blocked reasons preserved; no operational owner emission",
-      "status": "blocked", "blockers": ["canonical-owner-follow-on", "withheld-skills", "model-effort-evidence", "effective-policy", "source-layout"]
+       "child": "canonical rows once followed by explicit consumer delegation; depth 1 and SESSION-only inheritance source-qualified; runtime unverified",
+       "skills": {"completeInactiveBundles": ["prompt-engineer", "prompt-optimizer", "skill-creator", "skill-reviewer", "plugin-developer", "prompt-evaluator"], "withheld": [], "nativeLivePromptfoo": "unavailable-no-fallback", "v1OrFragmentFallback": false},
+       "provenance": "explicit pinned two-row source map derives canonical source/sourceDigest from exact intake and unchanged owner manifest; actual ordinary and synthetic Claude producer-to-wrapper positives",
+       "evidence": "content, model/variant, ordered consumer composition and point-time primary-definition pair source-qualified offline; immutable owner blocked rows are not changed",
+       "status": "blocked", "blockers": ["runtime-model-variant", "effective-policy", "composed-profile-route"]
     },
     {
       "id": "special-builder", "required": true, "owner": "agentic-tooling body; dotfiles consumer overlays",
-      "source": ["configs/opencode-v2/prepared/owner/agents/special-builder.md", "private_dot_config/opencode/opencode.jsonc#/agent/special-builder", ".opencode/opencode.jsonc#/agent/special-builder"],
-      "representation": "canonical prepared base reference-only; complete legacy selection remains possible only after explicit source-authority decision; no mixed aggregate",
+      "variant": "xhigh", "sourceQualified": true, "syntheticCompositionQualified": true, "runtimeVerified": false,
+       "source": ["configs/opencode-v2/macos-2.4.5/specialist-intake/config-root/agents/special-builder.md", "configs/opencode-v2/macos-2.4.5/specialist-intake/overlays/host-effective-agents.jsonc.source", "configs/opencode-v2/macos-2.4.5/specialist-intake/overlays/dotfiles-project.jsonc.source"],
+       "representation": "one byte-unchanged native Markdown base from owner 2b25ddf1; separate inactive consumer model/permission overlays; no duplicate JSONC base",
       "model": "openai/gpt-6.1-sol", "effort": "xhigh", "sampling": "not explicitly declared in selected overlay",
-      "ruleIntent": "specialist shell ask, dotenv edit denies and sharedRuleIntent; inert project grants are not preservation if enabled",
+       "ruleIntent": "canonical rows once; global unmatched delegation ask plus plan-reviewer allow; project unmatched deny plus exact four delegates; only specialist positive project shell entries projected to ask; dotenv denies retained",
       "delegation": {"hostDefault": "ask", "hostAllow": ["plan-reviewer"], "projectDefault": "deny", "projectAllow": ["plan-reviewer", "dotfiles-reviewer", "beads-issue-author", "beads-backlog-manager"]},
-      "child": "depth and full-parent inheritance unresolved",
-      "skills": "prompt-referenced closure requires selected owner operational emission; no unapproved fragments",
-      "provenance": "subset manifest path/digest, mainCommit; prepared source-layout decision outstanding",
-      "evidence": "frozen policy-layers/model-effort/inert-overlay blockers preserved",
-      "status": "blocked", "blockers": ["canonical-owner-follow-on", "representation-authority", "model-effort-evidence", "effective-policy", "source-layout"]
+       "child": "depth 1 and explicit parent SESSION-only inheritance source-qualified; parent AGENT rules not copied; runtime unverified",
+       "skills": "same six whole byte-unchanged owner bundles as agent-engineer; content hold closed; native live Promptfoo unavailable",
+       "provenance": "explicit pinned two-row source map derives canonical pair from exact intake and unchanged owner manifest; actual ordinary and synthetic Claude producer-to-wrapper positives",
+       "evidence": "content, model/variant, ordered consumer composition and point-time primary-definition pair source-qualified offline; immutable owner blocked rows unchanged",
+       "status": "blocked", "blockers": ["runtime-model-variant", "effective-policy", "composed-profile-route"]
     },
     {
       "id": "plan-reviewer", "required": true, "owner": "dotfiles hand-authored definition",
+      "variant": "high", "sourceQualified": true, "syntheticCompositionQualified": true, "runtimeVerified": false,
       "source": ["private_dot_config/opencode/agents/plan-reviewer.md"],
       "representation": "copied hand-owned legacy Markdown through 2.4.5 normalization; not the historical canonical Claude-backed reviewer row",
       "model": "openai/gpt-6-astra", "effort": "high", "sampling": "not explicitly declared",
@@ -109,65 +129,69 @@
       "delegation": {"default": "deny", "allow": []},
       "child": "leaf; no shell/edit/delegation/Beads mutation",
       "skills": "no skill invocation grant implied by read-only tools",
-      "provenance": "copied raw main Markdown; collector markdownBody rejects top-level reasoningEffort, so no pair claim",
-      "evidence": "explicit current hand-owned OpenAI route preserved; historical owner plan-reviewer blocked row remains unchanged",
-      "status": "blocked", "blockers": ["model-effort-evidence", "effective-policy", "source-layout"]
+       "provenance": "hand-owned projected Markdown preserves body and replaces inert reasoningEffort with parser-supported variant; exact public source pin retained",
+       "evidence": "OpenAI model/variant, leaf permissions and body source-qualified; configured denies survive --auto in offline fixtures; historical owner reviewer row unchanged",
+       "status": "blocked", "blockers": ["runtime-model-variant", "effective-policy"]
     },
     {
       "id": "beads-issue-author", "required": true, "owner": "dotfiles",
+      "variant": null, "sourceQualified": true, "syntheticCompositionQualified": true, "runtimeVerified": false,
       "source": ["private_dot_config/opencode/agents/beads-issue-author.md"],
       "representation": "complete legacy Markdown, committed reference-only; 2.4.5 normalization candidate",
       "model": "opencode-go/qwen3.7-plus", "effort": "not-explicitly-declared; no inherited effort invented", "sampling": "not explicitly declared",
       "ruleIntent": "approved create/attach/claim lane; only eligible local tracking file editable; named shell rules and inherited unmatched ask; no source edits/closure; external paths explicitly scoped",
       "delegation": {"default": "no additional grant", "allow": []},
       "child": "selected Qwen route must not become implicit parent-model fallback; nested delegation not authorized",
-      "skills": "approved author workflow only; no substituted withheld skills",
-      "provenance": "mainCommit original Markdown hash reference; source-pair/effective-body layout unverified",
-      "evidence": "source model and ordered permissions retained as reference, no Beads execution or runtime proof",
-      "status": "blocked", "blockers": ["prompt-closure", "model-route-evidence", "effective-policy", "source-layout"]
+      "skills": "approved author workflow closure pinned by exact committed public references",
+       "provenance": "exact committed public Markdown and workflow references pinned by source-documents.json; no native-host discovery",
+       "evidence": "complete body, Qwen route with undeclared effort and ordered permissions source-qualified; no Beads execution or runtime proof",
+       "status": "blocked", "blockers": ["runtime-model-route", "effective-policy"]
     },
     {
       "id": "beads-backlog-manager", "required": true, "owner": "dotfiles project",
+      "variant": null, "sourceQualified": true, "syntheticCompositionQualified": true, "runtimeVerified": false,
       "source": [".opencode/agents/beads-backlog-manager.md"],
       "representation": "complete legacy project Markdown reference; no inline partial replacement",
       "model": "opencode-go/qwen3.7-plus", "effort": "not-explicitly-declared", "sampling": "not explicitly declared",
       "ruleIntent": "approved No implementation lane; edit deny, shell default deny with named Beads grants; no claim/tracking-state/source edits; preserve ordered close allow/ask patterns",
       "delegation": {"default": "no additional grant", "allow": []},
       "child": "leaf workflow; parent inheritance must not widen named shell lane",
-      "skills": "backlog-only workflow instruction closure remains required",
+       "skills": "backlog-only workflow instruction closure pinned by exact committed public references",
       "provenance": "mainCommit reference hash; no Beads state inspected or changed",
-      "evidence": "legacy source path supported; effective child policy and instruction closure unverified",
-      "status": "blocked", "blockers": ["prompt-closure", "model-route-evidence", "effective-policy", "source-layout"]
+       "evidence": "complete body/instruction closure, Qwen route with undeclared effort and ordered permissions source-qualified; effective native child policy unverified",
+       "status": "blocked", "blockers": ["runtime-model-route", "effective-policy"]
     },
     {
       "id": "dotfiles-reviewer", "required": true, "owner": "dotfiles project",
+      "variant": "high", "sourceQualified": true, "syntheticCompositionQualified": true, "runtimeVerified": false,
       "source": [".opencode/agents/dotfiles-reviewer.md", ".opencode/opencode.jsonc#/agent/dotfiles-reviewer"],
-      "representation": "complete legacy Markdown plus inline model overlay; Claude-backed route requires explicit first-party claude-agent model selection before emission",
-      "model": "source anthropic/claude-opus-5-5; target claude-agent exact ID unresolved", "effort": "source variant high; target support unresolved", "sampling": "not explicitly declared here; no unsupported request-body preservation claim",
+       "representation": "complete dotfiles Markdown plus approved explicit project model overlay; no moving opus alias or Anthropic API substitution",
+       "model": "claude-agent/claude-opus-5-5", "effort": "high", "sampling": "not explicitly declared here; no Anthropic API thinking/budget or sampling copied",
       "ruleIntent": "read-only scoped diff review; edit/glob/grep/task deny; shell default deny with status/diff/log grants limited by prompt; forbid --no-index, --output and outside diff paths",
       "delegation": {"default": "deny", "allow": []},
-      "child": "read-only leaf, inherited parent grants need evidence",
-      "skills": "no canonical withheld-skill substitution; prompt closure reference-only",
+       "child": "read-only leaf; parent AGENT grants not copied; explicit SESSION rules are distinct; runtime unverified",
+      "skills": "complete dotfiles prompt closure pinned by exact committed public references; no owner-agent substitution",
       "provenance": "mainCommit exact Markdown hash and copied project overlay",
-      "evidence": "legacy shape source-compatible; Claude Agent model/catalog/effort not discovered; enabled review-loop checks remain required and unwaived",
-      "status": "blocked", "blockers": ["user-model-decision", "claude-agent-catalog-evidence", "effective-policy", "enabled-review-loop", "source-layout"]
+       "evidence": "approved full Claude Agent model/variant and complete body/permission order source-qualified; catalog/account/runtime and enabled review-loop checks unverified and unwaived",
+       "status": "blocked", "blockers": ["claude-agent-catalog-evidence", "effective-policy", "enabled-review-loop"]
     },
     {
       "id": "Plan-Trial", "required": true, "owner": "dotfiles project",
+      "variant": "high", "sourceQualified": true, "syntheticCompositionQualified": true, "runtimeVerified": false,
       "source": [".opencode/opencode.jsonc#/agent/Plan-Trial", "private_dot_config/opencode/prompts/plan-agent.md"],
       "representation": "complete legacy project-only inline declaration; normal/default route only",
       "model": "openai/gpt-6.1-sol", "effort": "high", "sampling": "not explicitly declared",
       "ruleIntent": "read-only planning, edit deny, named CBM indexing ask and Beads mutation denies; sharedRuleIntent",
       "delegation": {"projectDefault": "deny", "projectAllow": ["dotfiles-reviewer"]},
-      "child": "reviewer only; inherited policy evidence missing",
+      "child": "reviewer only; SESSION-only inheritance source-qualified; native runtime unverified",
       "skills": "same normal/default closure requirements as plan",
-      "provenance": "copied project config; original absolute-home prompt token remains inert; no installed prompt read",
+       "provenance": "project projection and exact committed public prompt reference pinned by source-documents.json; no installed prompt read",
       "evidence": "project Plannotator list includes Plan-Trial; global list used by composed profiles omits it; composed Plannotator route unsupported",
-      "status": "blocked", "blockers": ["model-effort-evidence", "effective-policy", "source-layout", "default-only-route-evidence"]
+       "status": "blocked", "blockers": ["runtime-model-variant", "effective-policy", "default-only-runtime-route"]
     }
   ],
   "sharedHostPrerequisites": [
-    {"id": "AT", "required": true, "owner": "agentic-tooling", "source": "copied subset manifest producer/owner evidence at mainCommit; owner 81d4b66457e8d2b5628904c043dacd9d33a5c66e", "representation": "prepared bases and retained bundles reference-only; aggregate withheld", "modelEffortSampling": "owner operational mappings remain unqualified; no universal effort or inert sampling acceptance", "ruleIntent": "canonical policy intent plus consumer overlays need accepted operational emission", "delegation": "owner agent graph and no nested-subagent invariant need resolved child mapping", "child": "shared Mac binary; WSL preparation does not exclude first-host use", "skills": "plugin-developer and prompt-evaluator withheld", "provenance": "14 prepared bodies referenced exactly by copied subset files array; producer build unknown remains unknown", "evidence": "source preparation exists; no operational closure", "status": "blocked", "blockers": ["canonical-owner-follow-on", "withheld-skills", "model-effort-evidence", "effective-policy"], "next": "separate rooted owner approval to qualify the two withheld bundles and emit the smallest accepted operational selection, or explicit user decision on first-host repository scope"},
+     {"id": "AT", "required": true, "owner": "agentic-tooling", "source": "current selected delivery 2b25ddf1fab5d056a6819af59d8ec5176b9cc90a; historical preparation retained", "representation": "two selected native bases and six whole bundles consumed inactive; owner 15 operational rows blocked and aggregate withheld", "modelEffortSampling": "consumer approved mappings source-qualified; shared-host runtime mappings unverified", "ruleIntent": "consumer source composition is not proof of agentic-tooling's current effective policy", "delegation": "shared-host owner agent graph and child runtime require separate confirmation", "child": "shared Mac binary; WSL preparation does not exclude first-host use", "skills": "bundle-content hold closed; native live Promptfoo unavailable, no fallback", "provenance": "unchanged full owner manifest independently pinned; only exact 22-file subset adopted", "evidence": "selected consumer content/source checks qualified; no whole-owner operational closure", "status": "blocked", "blockers": ["shared-host-owner-confirmation", "runtime-model-variant", "effective-policy"], "next": "rooted confirmation of actual shared-host use and remaining runtime prerequisites; no new owner content request"},
     {"id": "HL", "required": true, "owner": "homelab", "source": "consumer contract and owner inventory historical homelab observation 2c65bf55605e304e28369148cc05fa0ca5f43d16; not a fresh homelab source capture", "representation": "no homelab implementation or aggregate imported", "modelEffortSampling": "current host consumer routes and provider decisions unverified", "ruleIntent": "retain planning restrictions when bridge-path guard is eventually retired; no real infrastructure mutation", "delegation": "homelab reviewers and prerequisites require rooted confirmation", "child": "same host installation; not excluded by WSL preparation", "skills": "required current consumer closure unresolved", "provenance": "historical reference only, no private/cross-repository reads", "evidence": "enabled homelab review-loop tests unverified and unwaived; denied preparation must not be retried or bypassed", "status": "blocked", "blockers": ["homelab-owner-confirmation", "enabled-review-loop", "effective-policy"], "next": "separate rooted owner confirmation and permitted enabled-fixture verification; no guard relaxation/unshare bypass; excluding first-host use requires explicit user decision"}
   ],
   "compositionAssessment": {
@@ -182,24 +206,25 @@
     "launchers": "copied build/custom Mac launchers load trusted host environment helper before exec and forward arguments; tests use synthetic helper and stub executable only. Legacy bridge prompt override still present in raw sources; cutover disposition required.",
     "aoe": "committed modify_config.toml selects opencode-plannotator/custom pool; ai-wt may append --auto after explicit selection. No inspection or assumption about persisted AoE approval state.",
     "otherPlatforms": "Windows/container variants unchanged; later owner must preserve independent config, failure behavior and fleet v1 separation",
-    "evidence": "own synthetic helper/launcher tests only; prepared native aggregate and real Mac profile composition withheld"
+     "evidence": "declared default stream source-qualified with pinned loader fragments and synthetic fixtures; captured legacy composer does not carry native bases plus explicit host overlay, so composed profiles remain blocked; no native engine execution"
   },
   "sourcePairAssessment": {
     "owner": "dotfiles consumer layout; canonical source attribution remains agentic-tooling-owned",
-    "source": "pluginCommit private_dot_config/opencode/compat/agent-attestation/sources.mjs",
+    "source": "current consumer private_dot_config/opencode/compat/agent-attestation/sources.mjs; historical pluginCommit reference remains frozen in input-manifest.json",
     "semantics": "existing point-time source-pair observation with bounded reads and effective system comparison; not request binding or full-history attribution",
-    "recognized": "native agents/system and legacy agent/prompt whole-file declarations, plus unambiguous permitted Markdown, with existing legacy generated-manifest lookup",
-    "gap": "collector does not consume preparation/subset manifests or infer their sourceDigest pairs. Generated prepared native Markdown permissions arrays are outside its conservative Markdown parser; copied hand-owned reviewer reasoningEffort is also outside accepted top-level Markdown keys. Duplicate inline/file declarations can make source selection ambiguous.",
-    "decision": "Choose a separately approved operational source layout preserving loaded-byte identity, declaring-file references, uniqueness and canonical Source-Definition/Source-Digest pairs. Only then decide whether a minimal consumer layout adapter is necessary; do not reimplement the collector or infer prepared-manifest support.",
-    "status": "blocked",
-    "positivePreparedComposition": "not run; no accepted operational emission/layout exists"
+     "recognized": "existing native/legacy whole-file and unique Markdown routes plus bounded native permission arrays, parser-supported variant and explicit pinned prepared map for exactly two selected destinations",
+     "gap": "actual deployed layout/runtime and complete overlay/model/permission proof remain unverified; relocation requires regenerated and revalidated exact mappings",
+     "decision": "approved bounded adapter in sources.mjs only; no new imports/admission/file closure or source-owner promotion. New native generated marker without valid mapping omits both source fields; legacy generated lineage trust unchanged.",
+     "status": "supported",
+     "positivePreparedComposition": "four actual candidate-layout public-producer proofs: both specialist IDs, ordinary and synthetic Claude Agent, through byte-identical temporary unmodified wrapper and real disposable Git canonical pairs",
+     "limits": "point-time observed primary definition only; existing bounds, first-observation freeze, negative-only ancestors, actual drain, no ledger reenrichment and separate workspace/PowerShell/receipt/history limits preserved"
   },
   "providerPrerequisites": {
     "preserve": ["OpenAI routes and row-specific effort intent", "opencode-go Qwen and DeepSeek routes", "other evidenced source routes without new aliases or implicit parent fallback"],
     "goLimits": {"models": ["deepseek-v4-pro", "deepseek-v4.1-flash", "qwen3.7-plus", "kimi-k3", "glm-5.3", "glm-5.3-flash"], "context": 200000, "output": 65536},
-    "claude": "first-party claude-agent direction only at cutover; exact catalog/model/effort and unsupported sampling require evidence or explicit consolidated user decision; no Anthropic API substitution for agents",
+     "claude": "approved source mapping claude-agent/claude-opus-5-5#high; authenticated catalog/account/runtime effort remain unverified; no Anthropic API substitution or copied API thinking/budget settings",
     "search": "OpenAI OAuth/login then configured Anthropic API key with separate API billing; no middle Anthropic OAuth or borrowed Claude Agent grant; preserve gpt-6-luna/claude-haiku-4-5 search intent",
     "status": "blocked; no authenticated catalog, provider login or runtime sampling evidence"
   },
-  "exitLimits": ["14 exact inert source copies and pinned references are a bounded source packet, not complete prompt/skill/runtime closure", "All REQUIRED10DF identities and AT/HL remain required and blocked; no explicit repository exclusion exists", "Frozen preparation blocked rows and aggregate flags are preserved byte-identically", "Root integration owns plugin/client/artifact metadata, docs, inventory/registration, audits, doctor and peer checks", "Required enabled dotfiles/homelab review-loop verification remains unverified and unwaived", "Missing source-layout decisions stop positive prepared-source composition; packet-only and synthetic checks do not authorize execution"]
+   "exitLimits": ["Historical 14-copy input packet remains frozen; exact selected intake closes bundle-content and declared source-mapping gaps only", "All REQUIRED10DF identities and AT/HL remain operationally blocked; no repository exclusion or installable aggregate", "Frozen owner 15 blocked rows and aggregate flags preserved byte-identically", "Root integration owns landing, audits, doctor, peers and scoped effective review", "Required enabled dotfiles/homelab review-loop verification remains unverified and unwaived", "Runtime native policy/catalog/account, unknown higher layers, composed profiles, source landing and full package/state recovery remain gates; offline positives do not authorize execution"]
 }

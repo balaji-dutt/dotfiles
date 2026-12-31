@@ -95,6 +95,33 @@ export function subscriptionContext() {
 
 export const shellQuote = value => `'${value.replaceAll("'", "'\\''")}'`;
 
+export const preparedBoundary = 'configs/opencode-v2/macos-2.4.5/specialist-intake/';
+
+export async function preparedOptionsArtifact() {
+  return JSON.parse(await fs.readFile(new URL('../../../' + preparedBoundary + 'overlays/attestation-options.jsonc.source', import.meta.url), 'utf8'));
+}
+
+export async function stagePreparedIntake(root) {
+  const source = new URL('../../../' + preparedBoundary, import.meta.url);
+  const intakeBytes = await fs.readFile(new URL('metadata/intake.json', source));
+  const intake = JSON.parse(intakeBytes);
+  assert.equal(intake.files.length, 22);
+  const { digest } = await import('../../../private_dot_config/opencode/attestation/shared/records.mjs');
+  const mapBytes = await fs.readFile(new URL('metadata/source-map.json', source));
+  const artifact = await preparedOptionsArtifact();
+  assert.equal(artifact.enabled, false);
+  assert.equal(artifact.preparedSources.path, preparedBoundary + 'metadata/source-map.json');
+  assert.equal(artifact.preparedSources.sha256, digest(mapBytes).slice(7));
+  for (const rel of [...intake.files.map(row => row.path.slice(preparedBoundary.length)),
+    'metadata/intake.json', 'metadata/source-map.json', 'metadata/preparation-manifest.json']) {
+    assert.ok(!rel.split('/').includes('..'));
+    const target = path.join(root, preparedBoundary, rel);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.copyFile(new URL(rel, source), target);
+  }
+  return { intake, map: JSON.parse(mapBytes), options: artifact.preparedSources, artifact };
+}
+
 export async function wrapperHarness(directory) {
   const bin = path.join(directory, 'bin');
   const home = path.join(directory, 'home');

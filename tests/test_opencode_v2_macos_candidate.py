@@ -302,6 +302,10 @@ class PacketIntegrityTests(unittest.TestCase):
         for row in rows.values():
             self.assertIs(row["required"], True)
             self.assertEqual(row["status"], "blocked")
+            self.assertIs(row["sourceQualified"], True)
+            self.assertIs(row["syntheticCompositionQualified"], True)
+            self.assertIs(row["runtimeVerified"], False)
+            self.assertIn("effective-policy", row["blockers"])
             for field in ("owner", "source", "representation", "model", "effort", "sampling",
                           "ruleIntent", "delegation", "child", "skills", "provenance",
                           "evidence", "blockers"):
@@ -310,15 +314,49 @@ class PacketIntegrityTests(unittest.TestCase):
         self.assertEqual(rows["beads-issue-author"]["model"], "opencode-go/qwen3.7-plus")
         self.assertEqual(rows["plan-GPT-xhigh"]["effort"], "xhigh")
         self.assertEqual(rows["plan"]["effort"], "high")
-        self.assertEqual(rows["agent-engineer"]["skills"]["withheld"],
-                         ["plugin-developer", "prompt-evaluator"])
-        self.assertFalse(rows["agent-engineer"]["skills"]["v1OrFragmentFallback"])
+        self.assertEqual(rows["dotfiles-reviewer"]["model"], "claude-agent/claude-opus-5-5")
+        self.assertEqual(rows["dotfiles-reviewer"]["variant"], "high")
+        skills = rows["agent-engineer"]["skills"]
+        self.assertCountEqual(skills["completeInactiveBundles"], [
+            "prompt-engineer", "prompt-optimizer", "skill-creator", "skill-reviewer",
+            "plugin-developer", "prompt-evaluator"])
+        self.assertEqual(skills["withheld"], [])
+        self.assertEqual(skills["nativeLivePromptfoo"], "unavailable-no-fallback")
+        self.assertIs(skills["v1OrFragmentFallback"], False)
+        qualification = matrix["consumerQualification"]
+        self.assertEqual(qualification["ownerDeliveryCommit"],
+                         "2b25ddf1fab5d056a6819af59d8ec5176b9cc90a")
+        self.assertEqual(qualification["ownerManifestSha256"],
+                         "acadacb02b5cc7f4a9339139ecc22fdfd2e8a614dce144b5c068d0ea3e515872")
+        self.assertEqual(qualification["generatorCommit"],
+                         "e5c3140552da31b99e553acb0a49899a66c55d57")
+        self.assertIn("22 byte-unchanged files", qualification["content"])
+        self.assertIn("bundle-content hold closed", qualification["content"])
+        self.assertIn("no SDK/legacy fallback or live PASS", qualification["nativeLivePromptfoo"])
+        self.assertIn("all 15 owner operational rows blocked and aggregate withheld",
+                      qualification["ownerReadiness"])
+        self.assertIn("unverified", qualification["runtime"])
+        self.assertIn("not assumed absent", qualification["runtime"])
         shared = matrix["sharedHostPrerequisites"]
         self.assertEqual({row["id"] for row in shared}, {"AT", "HL"})
         self.assertTrue(all(row["required"] and row["status"] == "blocked" for row in shared))
-        self.assertEqual(matrix["sourcePairAssessment"]["status"], "blocked")
-        self.assertIn("not request binding", matrix["sourcePairAssessment"]["semantics"])
-        self.assertIn("not run", matrix["sourcePairAssessment"]["positivePreparedComposition"])
+        pairs = matrix["sourcePairAssessment"]
+        self.assertEqual(pairs["status"], "supported")
+        self.assertIn("point-time", pairs["semantics"])
+        self.assertIn("not request binding", pairs["semantics"])
+        for evidence in ("four actual candidate-layout public-producer proofs", "both specialist IDs",
+                         "ordinary and synthetic Claude Agent", "byte-identical temporary unmodified wrapper",
+                         "real disposable Git canonical pairs"):
+            self.assertIn(evidence, pairs["positivePreparedComposition"])
+        for boundary in ("point-time observed primary definition only", "first-observation freeze",
+                         "no ledger reenrichment"):
+            self.assertIn(boundary, pairs["limits"])
+        self.assertIn("remain unverified", pairs["gap"])
+        self.assertIn("composed-profile-route", rows["agent-engineer"]["blockers"])
+        self.assertIn("composed-profile-route", rows["special-builder"]["blockers"])
+        self.assertIn("enabled-review-loop", rows["dotfiles-reviewer"]["blockers"])
+        self.assertIn("Required enabled dotfiles/homelab review-loop verification remains unverified and unwaived",
+                      matrix["exitLimits"])
 
     def test_source_policy_provider_limits_and_default_only_trial_are_independent(self):
         global_cfg = parse_jsonc(raw(PACKET, GLOBAL).read_text())

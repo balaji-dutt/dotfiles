@@ -21,6 +21,7 @@ private_Documents/development/container-dotfiles/dotfiles/private_dot_config/ope
 configs/automation-candidates.txt text eol=lf
 configs/macos-home-ssh/** text eol=lf
 configs/opencode-v2/macos-2.4.5/source-inputs/** text eol=lf
+configs/opencode-v2/macos-2.4.5/specialist-intake/** text eol=lf
 
 # Scripts run by a shell or shebang must remain LF to be valid on Linux/WSL
 *.sh text eol=lf

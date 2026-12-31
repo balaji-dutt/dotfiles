@@ -214,7 +214,7 @@ class OpenCodeCompatPackagingTests(unittest.TestCase):
     def test_offline_node_contracts_without_installed_dependencies(self) -> None:
         with isolated_environment() as fixture:
             result = subprocess.run(
-                ["node", "--test", *[str(ROOT / f"tests/support/opencode_compat/{name}.test.mjs") for name in ("packaging", "filter", "identity", "attestation", "attestation-sources", "attestation-provenance", "websearch", "permission-capture")]],
+                ["node", "--test", *[str(ROOT / f"tests/support/opencode_compat/{name}.test.mjs") for name in ("packaging", "filter", "identity", "attestation", "attestation-sources", "attestation-provenance", "attestation-prepared-sources", "websearch", "permission-capture")]],
                 cwd=ROOT, env=fixture.env, capture_output=True, text=True, timeout=90,
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

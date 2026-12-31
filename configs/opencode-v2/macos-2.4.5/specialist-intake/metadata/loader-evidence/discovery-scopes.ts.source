@@ -1,0 +1,14 @@
+  return {
+    system: globalEnabled && system ? { path: system, present: yield* fs.isDir(system) } : undefined,
+    preferences,
+    global: globalEnabled ? globalDirectory : undefined,
+    explicit: options?.file ? AbsolutePath.make(path.resolve(options.file)) : undefined,
+    direct: visible.filter((item) => ![".agents", ".claude", ".opencode"].includes(path.basename(item))).toReversed(),
+    project: yield* Effect.forEach(
+      visibleEntries.filter((entry) => path.basename(entry.item) === ".opencode").toReversed(),
+      (entry) =>
+        entry.missing
+          ? Effect.succeed({ path: entry.item, present: false })
+          : fs.isDir(entry.item).pipe(Effect.map((present) => ({ path: entry.item, present }))),
+      { concurrency: "unbounded" },
+    ),

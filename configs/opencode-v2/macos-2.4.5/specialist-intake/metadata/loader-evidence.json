@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "format": "dotfiles-pinned-loader-evidence",
+  "repository": "https://github.com/anomalyco/opencode",
+  "reference": {"version": "v2.4.5", "commit": "891bb1ba27226896e237752663fa4d9e5067ed1d"},
+  "license": {
+    "id": "MIT",
+    "source": "LICENSE",
+    "revision": "891bb1ba27226896e237752663fa4d9e5067ed1d",
+    "path": "metadata/loader-evidence/LICENSE",
+    "sha256": "625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b",
+    "bytes": 1065,
+    "appliesTo": [
+      "metadata/loader-evidence/config-directory.ts.source",
+      "metadata/loader-evidence/config-explicit.ts.source",
+      "metadata/loader-evidence/config-scopes.ts.source",
+      "metadata/loader-evidence/config-priority.ts.source",
+      "metadata/loader-evidence/discovery-names.ts.source",
+      "metadata/loader-evidence/discovery-global.ts.source",
+      "metadata/loader-evidence/discovery-scopes.ts.source",
+      "metadata/loader-evidence/agent-load.ts.source",
+      "metadata/loader-evidence/agent-merge.ts.source"
+    ],
+    "scope": "only the listed upstream loader excerpts; not owner agent/skill payloads or private plugin lineage"
+  },
+  "verification": {
+    "retrieval": "raw.githubusercontent.com commit-addressed bytes matched GitHub contents API bytes at the same ref; Git blob SHA-1 recomputed; full-source and fragment SHA-256 recomputed independently of intake metadata",
+    "rawUrlTemplate": "https://raw.githubusercontent.com/anomalyco/opencode/{commit}/{source}",
+    "contentsUrlTemplate": "https://api.github.com/repos/anomalyco/opencode/contents/{source}?ref={commit}",
+    "fragmentEncoding": "exact original UTF-8 bytes of inclusive one-based source lines, retaining LF terminators",
+    "ordinaryTests": "offline independently pinned excerpts; no fetch, import, execution or full-source reconstruction"
+  },
+  "sources": [
+    {"path": "packages/core/src/config.ts", "sha256": "300746d4f376d7865fc70c9d91e3f373185e3815c08ba8a9846a693a0abf7cf1", "gitBlob": "b904962c5c2880c8c72c32f74f7167c3305b8e6f"},
+    {"path": "packages/core/src/config/discovery.ts", "sha256": "0909c518282e08843d13b9e51ff5eaa5c8123a25db15f0caa7e06443241fe063", "gitBlob": "6fb9531512eae12166e5ad36e65dfc2240aa9545"},
+    {"path": "packages/core/src/config/plugin/agent.ts", "sha256": "8318fef5810857989444e4f4857192e5ad7a4b68aad8804b092c2acd7085a524", "gitBlob": "b20be6755654e7f37e953dd2218195822c6ced44"}
+  ],
+  "fragments": [
+    {"id":"config-directory","source":"packages/core/src/config.ts","firstLine":302,"lastLine":309,"path":"metadata/loader-evidence/config-directory.ts.source","sha256":"c05e2e1c39f82c118f93f32e4a8ec66444fa3c64829a91f4a333ed040a646366"},
+    {"id":"config-explicit","source":"packages/core/src/config.ts","firstLine":318,"lastLine":323,"path":"metadata/loader-evidence/config-explicit.ts.source","sha256":"87a98dd7b72180496223b1de7f7964aad8c6ebad81e1dc4eceff27312931004a"},
+    {"id":"config-scopes","source":"packages/core/src/config.ts","firstLine":368,"lastLine":377,"path":"metadata/loader-evidence/config-scopes.ts.source","sha256":"56ff6dab334abd04586a4b07811f93388bb85f50f31127b14a401609a44b17ad"},
+    {"id":"config-priority","source":"packages/core/src/config.ts","firstLine":399,"lastLine":408,"path":"metadata/loader-evidence/config-priority.ts.source","sha256":"3d10a3029303996f7040e437164ef72845a6e20532f0e08af73e73afdfa587c6"},
+    {"id":"discovery-names","source":"packages/core/src/config/discovery.ts","firstLine":13,"lastLine":13,"path":"metadata/loader-evidence/discovery-names.ts.source","sha256":"2ae3d8edcee97181143cafb2a5b83bd3a780e2b6a3142b82f7ebebea68882b83"},
+    {"id":"discovery-global","source":"packages/core/src/config/discovery.ts","firstLine":79,"lastLine":82,"path":"metadata/loader-evidence/discovery-global.ts.source","sha256":"6219f6fbfc90805db749722dda67ed7178ee8fe8295761c7270bbc0b6531f279"},
+    {"id":"discovery-scopes","source":"packages/core/src/config/discovery.ts","firstLine":153,"lastLine":166,"path":"metadata/loader-evidence/discovery-scopes.ts.source","sha256":"6f6b182594b2d9489c2d1c6eeae8611a442c83f7b085a98957f658f52b30e854"},
+    {"id":"agent-load","source":"packages/core/src/config/plugin/agent.ts","firstLine":42,"lastLine":55,"path":"metadata/loader-evidence/agent-load.ts.source","sha256":"eecae9bc3aa015523085d21f3eb381819f9bf00bd9dd0d86d161793c28ffd876"},
+    {"id":"agent-merge","source":"packages/core/src/config/plugin/agent.ts","firstLine":63,"lastLine":107,"path":"metadata/loader-evidence/agent-merge.ts.source","sha256":"3783adf0ec7e2bd6adb8f015b1f5aedb6dde68fcd681503d41ba20bb2db69adc"}
+  ],
+  "claims": [
+    {"id":"scope-order","evidence":["discovery-global","discovery-scopes","config-explicit","config-scopes","config-priority"],"contract":"global directory entries precede the explicit file, direct project files and project directory entries"},
+    {"id":"directory-order","evidence":["discovery-names","config-directory","agent-load"],"contract":"opencode.json then opencode.jsonc precede that directory's Markdown agent documents; agent loading retains config-entry order"},
+    {"id":"agent-composition","evidence":["agent-merge"],"contract":"root permission rows are collected in document order; agent permission rows append in document order; defined model/system/description/mode/hidden/color/steps replace prior scalar values"}
+  ],
+  "limits": [
+    "Qualifies the relative order and append/scalar subset used by the exact declared recipe, not native execution or complete normalization/permission-engine behavior",
+    "Managed, integration, wellknown, direct, content, personal project overlay and other unrepresented layers are not assumed absent",
+    "Explicit source identity is options.file in this capture; later OPENCODE_CONFIG plumbing and deployment remain separately authorized",
+    "All captures are inert evidence; no source imports, provider calls, native host or dependencies are executed"
+  ]
+}

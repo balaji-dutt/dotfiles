@@ -1,0 +1,10 @@
+        const below = [
+          ...managedPolicies,
+          ...integrated.map((result) => result.document),
+          ...wellknownDocuments.flat(),
+          ...globalSupplementary,
+          ...explicit,
+          ...direct,
+          ...projectSupplementary,
+        ]
+        const above = [...content, ...managedSettings]

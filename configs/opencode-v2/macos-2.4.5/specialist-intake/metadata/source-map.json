@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "format": "dotfiles-native-source-map",
+  "ownerDeliveryCommit": "2b25ddf1fab5d056a6819af59d8ec5176b9cc90a",
+  "reference": {"version": "v2.4.5", "commit": "891bb1ba27226896e237752663fa4d9e5067ed1d"},
+  "ownerManifest": {
+    "path": "configs/opencode-v2/macos-2.4.5/specialist-intake/metadata/preparation-manifest.json",
+    "sha256": "acadacb02b5cc7f4a9339139ecc22fdfd2e8a614dce144b5c068d0ea3e515872"
+  },
+  "intake": {
+    "path": "configs/opencode-v2/macos-2.4.5/specialist-intake/metadata/intake.json",
+    "sha256": "c549d07d5e3b413997a1c41593bfb2c8819eea562f802b6ee9074196efe2b0fe"
+  },
+  "files": [
+    {
+      "path": "configs/opencode-v2/macos-2.4.5/specialist-intake/config-root/agents/agent-engineer.md",
+      "outputPath": "reference-v2.4.5/agents/agent-engineer.md",
+      "source": "agents/agent-engineer.yaml",
+      "sourceDigest": "sha256:c16fe6391662eab4602db96d4670aca27b7cfd3c74859678cbd78f84c7e43446",
+      "digest": "sha256:df07be4a46c87fbd092e96a0ec513754eaff0d7bb353269111c120b6e961b81e"
+    },
+    {
+      "path": "configs/opencode-v2/macos-2.4.5/specialist-intake/config-root/agents/special-builder.md",
+      "outputPath": "reference-v2.4.5/agents/special-builder.md",
+      "source": "agents/special-builder.yaml",
+      "sourceDigest": "sha256:19adb5f1cd1186377723d5b6d8f1f6e0e35b2f28c4ad65ae28654c99566f7161",
+      "digest": "sha256:d5bb2c9ca861342bc9b9ce9ce41bdf90e02140bab664f1668419ca2bf334d60b"
+    }
+  ]
+}

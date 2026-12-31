@@ -1,0 +1,25 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "plan": {"model": "openai/gpt-6.1-sol#high"},
+    "build": {"model": "openai/gpt-6.1-sol#high"},
+    "plan-GPT-xhigh": {"model": "openai/gpt-6.1-sol#xhigh"},
+    "plan-reviewer": {"model": "openai/gpt-6-astra#high"},
+    "beads-issue-author": {"model": "opencode-go/qwen3.7-plus"},
+    "beads-backlog-manager": {"model": "opencode-go/qwen3.7-plus"},
+    "agent-engineer": {
+      "model": "openai/gpt-6.1-sol#xhigh",
+      "permissions": [
+        {"action": "subagent", "resource": "*", "effect": "ask"},
+        {"action": "subagent", "resource": "plan-reviewer", "effect": "allow"}
+      ]
+    },
+    "special-builder": {
+      "model": "openai/gpt-6.1-sol#xhigh",
+      "permissions": [
+        {"action": "subagent", "resource": "*", "effect": "ask"},
+        {"action": "subagent", "resource": "plan-reviewer", "effect": "allow"}
+      ]
+    }
+  }
+}

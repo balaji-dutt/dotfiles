@@ -6,9 +6,18 @@
 and upstream DCP **3.2.2**. The [Mac readiness runbook](opencode-v2-macos-cutover.md)
 captures committed inputs, proposed exact plugin/client versions, retained public
 v2/v1 archives and the required operational decisions. No runnable aggregate is
-emitted. Required agent mappings, withheld skill closure, enabled review-loop
-evidence, integrated source and usable package/application-state recovery remain
-unresolved. OpenCode **1.19.6 remains active and Homebrew-pinned** on the observed Mac.
+emitted. The exact inactive specialist intake closes the selected bundle-content,
+model-mapping and source-layout gaps: two unchanged native bases plus six whole
+skill bundles (22 files) from owner `2b25ddf1fab5d056a6819af59d8ec5176b9cc90a`.
+All ten approved model/variant choices and the declared default document stream
+are source-qualified with offline composition evidence. Native live Promptfoo
+remains unavailable, not missing content. Owner 15 blocked rows/aggregate and
+historical input packets stay frozen. Runtime policy/account/catalog, composed
+profiles, AT/HL prerequisites, unwaived enabled review-loop evidence, source
+landing and full package/state recovery remain unresolved. OpenCode **1.19.6
+remains active and Homebrew-pinned** on the observed Mac. See the runbook's
+[consumer intake boundary](opencode-v2-macos-cutover.md#consumer-intake-and-source-qualification)
+for exact artifacts, choices and checks.
 
 The planned route is first-party Claude Agent, not ex-machina/auth-choice; cited
 search uses OpenAI login then a configured Anthropic API key. Seven retirements
@@ -89,8 +98,9 @@ OpenCode primary-definition lookup, not a complete provider prompt.
 
 Unsupported, ambiguous or competing definitions omit both fields; verified and
 unavailable results freeze per assistant snapshot. Ancestor checks cannot add
-source ownership, and generated pairs retain manifest-asserted lineage rather
-than independent output-integrity proof.
+source ownership. Legacy generated pairs retain manifest-asserted lineage rather
+than independent output-integrity proof; the selected new intake separately
+requires approved emitted-byte equality.
 See the [point-time contract and bounds](../git-agent-attestation.md#v2-point-time-source-observations).
 
 Offline synthetic ordinary, Claude Agent and generated-definition fixtures reach
@@ -101,6 +111,16 @@ default-disabled and unapplied; active v1 is unchanged. Workspace ancestry,
 PowerShell handoff, new v2 receipts and full-history attribution remain separate
 gated work. This increment does not close prior `dots-u9ak`, `dots-cucg` or
 `dots-4qc` work.
+
+**dots-366p** adds an explicit pinned two-destination prepared map and bounded
+native-frontmatter support. Both specialists have ordinary and synthetic Claude
+Agent public-producer proofs through the unmodified temporary wrapper and real
+disposable Git. This qualifies only point-time primary-definition pairs, not
+the entire operational overlay/model/permission configuration or a deployed
+host. Missing/invalid native mappings fail closed without handwritten fallback;
+existing budgets, freeze, drain and negative-only ancestors remain. See the
+[authoritative prepared-map contract](../git-agent-attestation.md#v2-prepared-specialist-source-map).
+No older attestation work item is closed or reclassified by this increment.
 
 ## Delivered offline: local `websearch_cited`
 

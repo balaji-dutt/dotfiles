@@ -12,8 +12,9 @@ The packet is `configs/opencode-v2/macos-2.4.5/`:
 
 | Record | Meaning |
 | --- | --- |
-| `input-manifest.json` | Fourteen inert `.source` copies from committed main, public source references, and a withheld operational aggregate |
-| `operational-matrix.json` | Required dotfiles identities and shared-host agentic-tooling/homelab prerequisites; unresolved mappings remain blocked |
+| `input-manifest.json` | Frozen historical packet: fourteen inert `.source` copies, public source references and a withheld operational aggregate |
+| `operational-matrix.json` | Current consumer source qualification and remaining runtime/shared-host prerequisites; overall NOT READY |
+| `specialist-intake/metadata/` | Exact selected owner intake, derived two-path source map and declared ordered consumer composition |
 | `plugin-client-matrix.json` | Exact proposed initial package versions and unresolved client/options wiring; not executable configuration |
 | `artifact-readiness.json` | Actual retained public formula/archive checksums and sizes; no claim of installed or restored binaries |
 | `installed-package-observation.json` | Nonmutating Mac package metadata, not a backup or live-config audit |
@@ -28,9 +29,126 @@ authorizes a merge.
 Copies preserve raw committed bytes, including source directives and old
 registration examples. The `.source` suffix and non-executable mode keep
 them quarantined, not installable. They are not instructions to activate the
-captured v1 plugins or old search/auth examples. Prepared owner bodies remain
-reference-only and byte-identical. Two withheld skill bundles are not replaced
-with v1 files or fragments, and no canonical blocked flag is removed.
+captured v1 plugins or old search/auth examples. The historical packet stays
+frozen. The separately pinned intake below supersedes its missing-bundle and
+source-layout assessments for the selected consumer subset. No immutable owner
+blocked row or aggregate flag is removed.
+
+## Consumer intake and source qualification
+
+The inactive tree is `configs/opencode-v2/macos-2.4.5/specialist-intake/`:
+
+- `config-root/agents/{agent-engineer,special-builder}.md`: two unchanged native
+  bases; one Markdown representation per ID, without duplicate JSONC bodies.
+- `config-root/skills/`: six whole bundles, **20 files**: `prompt-engineer` (4),
+  `prompt-optimizer` (3), `skill-creator` (3), `skill-reviewer` (2),
+  `plugin-developer` (3), `prompt-evaluator` (5). The **bundle-content hold is
+  closed**. Native live Promptfoo remains **unavailable**, with no SDK/legacy
+  fallback or live PASS. This is a capability limit, not a new content request.
+- `metadata/intake.json`, unchanged `preparation-manifest.json` and derived
+  `source-map.json`: exact closure and independent pins, not runtime readiness.
+- `overlays/{global-root,host-effective-agents,dotfiles-project}.jsonc.source`,
+  `plan-reviewer.md.source` and `attestation-options.jsonc.source`: consumer-owned
+  inactive projections, outside discovery and not directly installable.
+- `metadata/source-documents.json`: exact declared paths, source scopes,
+  references and normalized body/mode/permission order/count/hash tables.
+  `metadata/loader-evidence.json` pins nine inert public 2.4.5 source fragments
+  (112 lines). Their one upstream MIT notice applies to those fragments, not
+  the owner payloads.
+
+All **22 payload files** come from owner delivery
+`2b25ddf1fab5d056a6819af59d8ec5176b9cc90a`. The unchanged full owner manifest's
+raw SHA-256 is
+`acadacb02b5cc7f4a9339139ecc22fdfd2e8a614dce144b5c068d0ea3e515872`.
+Generator implementation `e5c3140552da31b99e553acb0a49899a66c55d57`, native
+reference `891bb1ba27226896e237752663fa4d9e5067ed1d` and consumer baseline
+`23f09693bca8cfb9b4db147bcdf684cee369fd32` are distinct identities. Checks need
+no owner checkout, installed dependencies or private artifact quarantine.
+The owner's **15 blocked operational rows and withheld aggregate** stay unchanged;
+consumer source qualification does not turn that owner state into readiness.
+
+### Approved consumer selections
+
+| Identity | Source-qualified model / variant |
+| --- | --- |
+| `plan`, `build`, `Plan-Trial` | `openai/gpt-6.1-sol` / `high` |
+| `plan-GPT-xhigh`, `agent-engineer`, `special-builder` | `openai/gpt-6.1-sol` / `xhigh` |
+| Hand-owned `plan-reviewer` | `openai/gpt-6-astra` / `high` |
+| `beads-issue-author`, `beads-backlog-manager` | `opencode-go/qwen3.7-plus` / undeclared |
+| `dotfiles-reviewer` | `claude-agent/claude-opus-5-5` / `high` |
+
+Native selections use a structured model object, not an unsupported sibling
+`variant`. Legacy `reasoningEffort` is projected to supported `variant`; the
+hand-owned plan-reviewer projection uses that parser-supported basic field.
+No API thinking/budget or new sampling values are introduced. Missing catalog
+models/variants remain later startup/use failures, with no default fallback.
+
+### Declared stream and policy boundary
+
+Pinned loader fragments and offline composition qualify only this declared
+default stream: **global documents → global Markdown → explicit host overlay →
+dotfiles project documents → project Markdown**. Exact committed public references
+close the other eight identities' bodies/instructions, including plan/build and
+Beads lanes; this is not native-host discovery. Wrong path/stage/order and
+same-document native/legacy duplication are rejected.
+
+Canonical specialist bodies/permission rows occur once. Consumer global
+delegation ends with unmatched `ask` plus `plan-reviewer: allow`; dotfiles
+delegation ends with unmatched `deny` plus exactly `plan-reviewer`,
+`dotfiles-reviewer`, `beads-issue-author`, `beads-backlog-manager`. Only the two
+specialists' positive project shell grants become `ask`; existing asks/denies,
+reviewer leaves, sensitive paths, dotenv exceptions and other lanes retain order.
+
+Pinned source establishes inheritance of explicit parent **SESSION** rules,
+not copying of parent **AGENT** permissions. Default depth remains 1.
+Default CLI/`--auto` creates no wildcard session override; `--auto` settles
+ordinary pending asks once and configured reviewer denies survive it. No new
+no-auto enforcement gate is introduced. Native enforcement remains unverified.
+
+Default selection leaves `OPENCODE_CONFIG_DIR` unset. A later explicit overlay
+would use supported `OPENCODE_CONFIG` without overwriting an operator value,
+preserving original declaring-file reference contexts and revalidating relocated
+paths. Captured legacy **composed profiles remain blocked**: their composer does
+not carry native Markdown bases plus this explicit host overlay. `Plan-Trial`
+remains default-only. Unknown managed/content/higher layers, actual runtime,
+account and catalog remain unverified. Six Go limits, search/auth and seven
+retirements are unchanged.
+
+### Prepared-source evidence and checks
+
+The shipped flat options remain disabled; the referenced map/intake use schema 1:
+
+```json
+{
+  "enabled": false,
+  "preparedSources": {
+    "path": "configs/opencode-v2/macos-2.4.5/specialist-intake/metadata/source-map.json",
+    "sha256": "93e74530816645126194b730248772634a2e7dd6bf50f021db9c46965c953dbb"
+  }
+}
+```
+
+The map binds exactly the two portable specialist destinations to the intake and
+owner manifest, with source-owner and native-reference identities kept separate.
+It adds no discovery root or source authority. The authoritative
+[prepared-source contract](../git-agent-attestation.md#v2-prepared-specialist-source-map)
+documents acceptance, fail-closed behavior and point-time limits.
+
+```sh
+python3 -B -m unittest tests.test_opencode_v2_specialist_intake -v
+node --test tests/support/opencode_compat/attestation-prepared-sources.test.mjs
+python3 -B -m unittest tests.test_opencode_compat_packaging -v
+```
+
+Independent intake/composition evidence: **40 Python checks passed, no skips**.
+Focused attestation evidence: **258 Node checks passed, no skips**, including
+four actual producer-to-wrapper proofs: both IDs, each ordinary and synthetic
+Claude Agent, reach adjacent canonical trailers through a byte-identical
+temporary executable copy of the unmodified wrapper and real disposable Git.
+Disabled actual shipped options register no hooks and perform no I/O. These
+results prove the bounded observed-primary-definition source claim, not the
+entire overlay/model/permission stream or an actual deployed runtime. Registry
+coverage is Linux/macOS/WSL2; POSIX modes/symlinks make no native Windows claim.
 
 ## Minimum operational decisions
 
@@ -38,24 +156,22 @@ Supported legacy normalization is a candidate where it preserves intent;
 wholesale native conversion is not a prerequisite. The required matrix still
 needs evidence or explicit decisions for:
 
-- Exact Claude Agent model/effort mappings and unsupported sampling; preserve
-  evidenced OpenAI, DeepSeek, Qwen and other routes. No implicit model fallback.
+- Actual account/catalog/runtime support for the approved model/variant mappings
+  above; preserve evidenced OpenAI, DeepSeek, Qwen and other routes without fallback.
 - Ordered permission rules, external-directory ask, sensitive paths, reviewer
   leaf restrictions, named delegates, specialist shell ask, child inheritance
   and permitted depth. Source-shape translation is not effective-policy proof.
-- Required skill closure, including owner-withheld `plugin-developer` and
-  `prompt-evaluator`. Any owner operational-emission extension needs its own
-  approval; this packet does not create a competing renderer.
+- Shared-host operational closure beyond this exact selected intake. Complete
+  bundles do not make the unavailable native live Promptfoo lane available.
 - Default/composed profiles, source-relative references, approved API/fallback
   remaps, default-only `Plan-Trial`, both Mac launchers and AoE approval mode.
   The synthetic tests exercise the captured main helpers, not live shell state.
-- Source-pair composition with the eventual operational artifact layout.
-  Existing point-time collector restoration is reused, not restarted; new
-  preparation manifests and Markdown constructs are not automatically qualified.
+- Eventual deployed source layout and runtime source observations. The exact
+  inactive two-path layout is qualified offline; relocation needs revalidation.
 - Shared-host repository prerequisites. Agentic-tooling and homelab are not
   silently excluded because their preparation happened in other sessions.
 
-All required rows and the operational aggregate remain withheld. The exact
+All required rows remain operationally blocked and the aggregate withheld. The exact
 remaining decisions are in the matrix, not an authorization to tighten or
 widen policy, change models, patch generated output or enable partial agents.
 
@@ -179,7 +295,7 @@ added to an unrelated session's implementation.
 
 ## Later execution checklist — not authorized here
 
-1. Resolve required matrix rows, withheld closure, client/plugin settings,
+1. Resolve remaining runtime/shared-host matrix rows, client/plugin settings,
    review-loop acceptance and actual integrated source. Explicitly select any
    temporary losses; do not reinterpret a preparation/checkpoint as a waiver.
 2. Approve the exact package recipe, actual state boundaries and usable rollback.

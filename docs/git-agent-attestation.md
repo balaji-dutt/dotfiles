@@ -335,8 +335,10 @@ unobservable change. Raw handwritten bytes, including frontmatter and CRLF, are
 hashed exactly. Generated definitions use the owning manifest's exact agent-path
 mapping and canonical `source` / `sourceDigest`, never the rendered-output hash.
 That canonical pair is lineage asserted by the owning manifest. Effective text
-and current loaded/source-state bytes are checked; generated-output digest
-equality and current canonical-source integrity are not independently established.
+and current loaded/source-state bytes are checked. Legacy generated routes do
+not independently establish generated-output digest equality or current
+canonical-source integrity; the new selected intake additionally requires exact
+approved emitted-byte equality under the bounded contract below.
 Supported source-root links retain owner-path semantics. No universal source
 support is claimed.
 
@@ -393,6 +395,74 @@ not native-host/provider/OAuth qualification. Scripted ancestry I/O answers ever
 outside-scratch query synthetically; path traces verify that no ambient private
 configuration, ancestor Markdown bodies or unrelated reference targets are read.
 This package is unregistered, default-disabled and unapplied; active v1 is unchanged.
+
+#### V2 prepared specialist source map
+
+The `dots-366p` consumer adapter accepts one optional flat `preparedSources`
+option with `path` and expected raw SHA-256. The shipped flat
+`specialist-intake/overlays/attestation-options.jsonc.source` keeps `enabled: false`;
+disabled setup performs no I/O and registers no hooks. Enabling is a separate
+decision. Its map path is
+`configs/opencode-v2/macos-2.4.5/specialist-intake/metadata/source-map.json`,
+pinned to `93e74530816645126194b730248772634a2e7dd6bf50f021db9c46965c953dbb`.
+
+The reference is relative to an **already verified source-owner root** and
+restricted to this approved intake metadata boundary. Absolute paths, URLs,
+environment expansion, arbitrary body binding and new discovery roots are not
+supported. Native OpenCode reference authority is not source-owner authority;
+neither the map nor an ancestor promotes a root or adds a reference allowance.
+
+Acceptance requires all of the following within existing bounded reads/rechecks:
+
+- Exact schema-1 map/intake identities, owner delivery
+  `2b25ddf1fab5d056a6819af59d8ec5176b9cc90a` and native 2.4.5 reference
+  `891bb1ba27226896e237752663fa4d9e5067ed1d`, kept distinct from generator
+  implementation `e5c3140552da31b99e553acb0a49899a66c55d57`.
+- The unchanged full owner manifest, raw SHA-256
+  `acadacb02b5cc7f4a9339139ecc22fdfd2e8a614dce144b5c068d0ea3e515872`,
+  plus the map's pinned intake metadata and exact selected subset.
+- Exactly two keys: the portable source-state paths
+  `configs/opencode-v2/macos-2.4.5/specialist-intake/config-root/agents/agent-engineer.md`
+  and `configs/opencode-v2/macos-2.4.5/specialist-intake/config-root/agents/special-builder.md`.
+  Each row must derive its destination, owner output path, canonical `source`,
+  `sourceDigest` and emitted `digest` from the intake and owner manifest—not
+  merely match an agent name.
+- Loaded/source byte identity and approved emitted digest for these **new intake
+  files**, effective body equality, the owner's
+  `generated-by: agentic-tooling opencode-v2` marker and the bounded native
+  permission-array frontmatter encoding. This parser is not general YAML or a
+  policy evaluator; identity/body overrides, duplicate keys and unsupported or
+  malformed syntax remain unavailable.
+- Rechecks of every consulted map, intake, manifest and source file before
+  emission. Missing, wrong-path, duplicate, conflicting, invalid or changing
+  metadata and frontmatter/body/output mismatches omit **both source fields**.
+  A native generated marker without a valid mapping never falls back to raw
+  handwritten provenance.
+
+The pair is the owner's canonical `source` / `sourceDigest`, not an overlay or
+rendered-output hash. Output verification is an intake condition, not retroactive
+integrity enforcement on previously accepted divergent legacy generated agents.
+No owner checkout is required at observation time. Future relocation requires
+regeneration and validation of the exact destination map; the inactive tree is
+not already deployed.
+
+The point-time contract above remains authoritative: first verified or
+unavailable observation freezes, ancestors/modes are negative-only, outstanding
+work remains charged through actual drain, and ledgers are never re-enriched.
+Workspace, PowerShell handoff, new receipts and full-history limits are unchanged.
+The map does not attest all effective overlays, models, permissions, the complete
+prompt or an earlier request.
+
+`attestation-prepared-sources.test.mjs` drives the actual candidate layout through
+public producer setup, native events/effective lookup and qualified completion
+or exact provisional handoff. Both specialist IDs have ordinary and synthetic
+Claude Agent positives: **four cases** emit adjacent canonical pairs through a
+byte-identical executable temporary copy of the unmodified wrapper and real
+disposable Git. Negative metadata/body/mutation, unavailable freeze/new-ID
+recovery, privacy, drain and legacy regressions remain offline fixtures with
+synthetic ancestry and denied external network, not native-host qualification.
+The [Mac runbook](automation/opencode-v2-macos-cutover.md#consumer-intake-and-source-qualification)
+owns intake/composition recipes, results and remaining readiness decisions.
 
 ### Evidence and limits
 

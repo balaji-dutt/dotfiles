@@ -1,0 +1,6 @@
+        const explicit = sources.explicit
+          ? yield* loadFile(sources.explicit, references).pipe(
+              Effect.map((config) => (config ? [config] : [])),
+              Effect.orDie,
+            )
+          : []

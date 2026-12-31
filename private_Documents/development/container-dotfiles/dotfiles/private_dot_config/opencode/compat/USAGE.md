@@ -97,6 +97,15 @@ Unsupported or ambiguous sources omit both fields without dropping valid
 participation. See “V2 point-time source observations” in the dotfiles repository's
 `docs/git-agent-attestation.md` for supported sources, frozen results, bounds and evidence.
 
+The inactive specialist intake supplies a flat disabled `preparedSources`
+path/SHA-256 option for exactly two owner-root-relative destinations. Its native
+generated marker requires a valid pinned map; missing or invalid mapping omits
+both fields without handwritten fallback. No source root is promoted. In the
+dotfiles repository, see “V2 prepared specialist source map” in
+`docs/git-agent-attestation.md` for authoritative acceptance rules, and
+“Consumer intake and source qualification” in
+`docs/automation/opencode-v2-macos-cutover.md` for the shipped artifact.
+
 ## Explicit cited-search options
 
 `websearch-cited/example-options.json` is an **inactive** options example, not

@@ -134,6 +134,16 @@ test('generated mapping returns canonical source digest rather than rendered dig
   assert.deepEqual(await f.resolver().resolve('reviewer'), { sourceDefinition: 'agents/canonical.yaml', sourceDigest: hash('canonical') });
 });
 
+test('prepared-source options do not change unrelated handwritten provenance or trigger metadata reads', async t => {
+  const f = await fixture(t);
+  await f.project();
+  f.ctx.options = { preparedSources: { path: '/unsupported/source-map.json', sha256: 'invalid' } };
+  assert.deepEqual(await f.resolver().resolve('reviewer'), {
+    sourceDefinition: '.opencode/agents/reviewer.md', sourceDigest: hash(f.state.system),
+  });
+  assert.equal(f.traces.flat().some(query => query.path.includes('source-map.json')), false);
+});
+
 test('source-root symlink alias preserves relative ownership', async t => {
   const f = await fixture(t);
   await f.managed('agents/reviewer.md');

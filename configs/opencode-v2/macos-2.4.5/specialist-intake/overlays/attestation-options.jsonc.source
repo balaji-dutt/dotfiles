@@ -1,0 +1,7 @@
+{
+  "enabled": false,
+  "preparedSources": {
+    "path": "configs/opencode-v2/macos-2.4.5/specialist-intake/metadata/source-map.json",
+    "sha256": "93e74530816645126194b730248772634a2e7dd6bf50f021db9c46965c953dbb"
+  }
+}
