@@ -88,6 +88,8 @@ if mode == "fail":
     sys.stderr.write(peer.get("stderr", ""))
     sys.exit(peer.get("exit", 255))
 if mode == "hang":
+    sys.stderr.write(peer.get("stderr", ""))
+    sys.stderr.flush()
     time.sleep(peer.get("seconds", 30))
     sys.exit(255)
 if mode == "scripted":
@@ -1040,7 +1042,8 @@ class AgentPreflightTests(unittest.TestCase):
             (result("auth-failed", "Permission denied (publickey)"), "auth-failed",
              "local agent could not sign; Permission denied (publickey)"),
             (MODULE.classify(config.peers["auth"], None, True, 3.0, 3), "auth-failed",
-             "local agent could not sign; timeout after 3s"),
+             "local agent could not sign; timeout after 3.0s, outside ssh's 3s connect limit "
+             "(name lookup, proxy, authentication, or the remote command)"),
             (result("unreachable", "No route to host"), "unreachable", "No route to host"),
             (result("reachable", "key file"), "reachable", "key file"),
         )
@@ -1155,7 +1158,11 @@ class ClassifyTests(unittest.TestCase):
 
     def test_transport_failures(self) -> None:
         self.assertEqual(self.classify(None, True).status, "unreachable")
-        self.assertIn("timeout after 3s", self.classify(None, True).detail)
+        self.assertEqual(
+            self.classify(None, True).detail,
+            "timeout after 0.5s, outside ssh's 3s connect limit "
+            "(name lookup, proxy, authentication, or the remote command)",
+        )
         refused = self.classify(completed(255, "", "ssh: connect to host 192.0.2.1 port 22: Connection refused\n"))
         self.assertEqual(refused.status, "unreachable")
         self.assertIn("Connection refused", refused.detail)
@@ -1181,6 +1188,27 @@ class ClassifyTests(unittest.TestCase):
         self.assertIn("git", tools.detail)
         protocol = self.classify(completed(0, identity_line(protocol="peer-env/2"), ""))
         self.assertEqual(protocol.status, "protocol-mismatch")
+
+    def test_refused_command_is_not_reported_as_a_stale_checkout(self) -> None:
+        mac = MODULE.Peer("mac", "MacHost", "macos", "~/Documents/dotfiles", None, 3, False)
+        blocked = completed(126, "", "zsh:1: operation not permitted: /Users/me/Documents/dotfiles/assets/peer-env\n")
+        denied = completed(126, "", "sh: /srv/dotfiles/assets/peer-env: Permission denied\n")
+        cases = (
+            (mac, blocked, "operation not permitted", True),
+            (self.peer, blocked, "operation not permitted", False),
+            (mac, denied, "Permission denied", False),
+            (mac, completed(126, "", ""), "no error output", False),
+        )
+        for peer, result, reason, names_switch in cases:
+            with self.subTest(platform=peer.platform, reason=reason):
+                outcome = MODULE.classify(peer, result, False, 0.2, 3)
+                self.assertEqual(outcome.status, "serve-missing")
+                self.assertIn("could not run assets/peer-env serve (exit 126)", outcome.detail)
+                self.assertIn(reason, outcome.detail)
+                self.assertNotIn("behind main", outcome.detail)
+                self.assertEqual("Allow full disk access for remote users" in outcome.detail, names_switch)
+        missing = MODULE.classify(mac, completed(127, "", "sh: peer-env: not found\n"), False, 0.2, 3)
+        self.assertIn("lacks assets/peer-env serve or is behind main", missing.detail)
 
     def test_windows_identity_outcomes(self) -> None:
         peer = MODULE.Peer("win", "WindowsHost", "windows", "~/dotfiles", None, 3, False)
@@ -1370,8 +1398,34 @@ class ProbeTests(unittest.TestCase):
         self.assertLess(elapsed, 8)
         self.assertEqual(results["alpha"].status, "unreachable")
         self.assertEqual(results["beta"].status, "unreachable")
-        self.assertEqual(results["beta"].detail, "timeout after 1s")
         self.assertGreaterEqual(results["beta"].elapsed, 2)
+        self.assertIn(f"timeout after {results['beta'].elapsed:.1f}s, outside ssh's 1s connect limit",
+                      results["beta"].detail)
+
+    def test_output_printed_before_a_hang_is_reported(self) -> None:
+        fixture = PeerFixture(
+            self,
+            {"beta": {"mode": "hang", "platform": OTHER_PLATFORMS[0], "seconds": 20,
+                      "stderr": "zsh:1: operation not permitted: peer-env\n"}},
+        )
+        peers = list(MODULE.load_config(fixture.env).peers.values())
+        with mock.patch.object(MODULE, "PROBE_MARGIN", 1):
+            result = MODULE.probe_all(peers, fixture.env, 1)["beta"]
+        self.assertEqual(result.status, "unreachable")
+        self.assertTrue(result.detail.startswith("timeout after "), result.detail)
+        self.assertTrue(result.detail.endswith("; ssh printed: zsh:1: operation not permitted: peer-env"), result.detail)
+
+    def test_refused_remote_command_reaches_probe_output(self) -> None:
+        fixture = PeerFixture(
+            self,
+            {"alpha": {"mode": "fail", "platform": OTHER_PLATFORMS[0], "exit": 126,
+                       "stderr": "sh: assets/peer-env: Operation not permitted\n"}},
+        )
+        result = fixture.run("probe", "--json")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        alpha = json.loads(result.stdout)["peers"]["alpha"]
+        self.assertEqual(alpha["status"], "serve-missing")
+        self.assertIn("(exit 126): sh: assets/peer-env: Operation not permitted", alpha["detail"])
 
     def test_identity_file_is_passed_through(self) -> None:
         fixture = PeerFixture(

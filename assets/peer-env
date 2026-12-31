@@ -122,6 +122,7 @@ SNAPSHOT_IDENTITY = {
     "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
 }
 PROBE_TIMEOUT_DETAIL = "timeout after"
+MACOS_PRIVACY_REFUSAL_RE = re.compile(r"operation not permitted", re.IGNORECASE)
 AUTH_FAILURE_RE = re.compile(r"Permission denied|publickey|Too many authentication failures")
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -129,6 +130,7 @@ EXIT_CONFIG = 2
 EXIT_UNREACHABLE = 3
 EXIT_BUSY = 75
 EXIT_TIMEOUT = 124
+EXIT_CANNOT_EXECUTE = 126
 
 
 class ConfigError(Exception):
@@ -539,6 +541,11 @@ def push_url(peer: Peer) -> str:
     return f"{peer.ssh_host}:{repo}"
 
 
+def captured_text(value: str | bytes | None) -> str:
+    """Decode TimeoutExpired output, which is bytes or None even in text mode."""
+    return value.decode("utf-8", "replace") if isinstance(value, bytes) else value or ""
+
+
 def ssh_capture(
     peer: Peer,
     request: list[str],
@@ -558,8 +565,9 @@ def ssh_capture(
             text=True,
             timeout=timeout,
         )
-    except subprocess.TimeoutExpired:
-        return None, True
+    except subprocess.TimeoutExpired as error:
+        partial = (captured_text(error.stdout), captured_text(error.stderr))
+        return subprocess.CompletedProcess(argv, EXIT_TIMEOUT, *partial), True
     return result, False
 
 
@@ -651,9 +659,13 @@ def classify(
             elapsed=round(elapsed, 3),
         )
 
+    stderr_first = next((line for line in result.stderr.splitlines() if line.strip()), "") if result else ""
     if timed_out or result is None:
-        return make("unreachable", f"{PROBE_TIMEOUT_DETAIL} {connect_timeout}s")
-    stderr_first = next((line for line in result.stderr.splitlines() if line.strip()), "")
+        detail = (f"{PROBE_TIMEOUT_DETAIL} {round(elapsed, 3):.1f}s, outside ssh's {connect_timeout}s connect limit "
+                  "(name lookup, proxy, authentication, or the remote command)")
+        if stderr_first:
+            detail += f"; ssh printed: {stderr_first}"
+        return make("unreachable", detail)
     if result.returncode == 255:
         if AUTH_FAILURE_RE.search(result.stderr):
             return make(
@@ -663,6 +675,13 @@ def classify(
         return make("unreachable", stderr_first or "ssh exit 255")
     identity = parse_identity(result.stdout)
     if identity is None:
+        if result.returncode == EXIT_CANNOT_EXECUTE:
+            detail = ("peer could not run assets/peer-env serve "
+                      f"(exit {EXIT_CANNOT_EXECUTE}): {stderr_first or 'no error output'}")
+            if peer.platform == "macos" and MACOS_PRIVACY_REFUSAL_RE.search(result.stderr):
+                detail += ("; macOS probably blocked sshd from the checkout folder: turn on Remote Login's "
+                           "'Allow full disk access for remote users' on the peer")
+            return make("serve-missing", detail)
         if result.returncode != 0:
             detail = stderr_first or f"remote exit {result.returncode}"
         else:
