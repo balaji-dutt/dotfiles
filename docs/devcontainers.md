@@ -685,9 +685,10 @@ copying or checking the status bar.
 
 The lifecycle helper initializes a missing `state.toml` with
 `has_seen_welcome = true`. It uses no-clobber creation and leaves existing state
-untouched; AoE owns the file after initialization. The managed config sets
-`session.default_attach_mode = "tmux"`. Restarting the container refreshes that
-config without requiring an image rebuild.
+untouched; AoE owns the file after initialization. The managed config's
+`[keybinds]` table makes Enter attach a session's tmux pane and Tab open live
+mode. Restarting the container refreshes that config without requiring an image
+rebuild.
 
 The managed AoE config enables status hooks for `waiting` and `error` events.
 Those hooks call `~/bin/aoe-notify`, which first tries an optional host-side

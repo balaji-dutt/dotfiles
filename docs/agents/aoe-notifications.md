@@ -179,7 +179,7 @@ Check every key it declares still exists in the schema:
 
 ```sh
 for k in acp.auto_stop_idle_secs acp.max_concurrent_workers \
-         session.confirm_before_quit session.default_attach_mode \
+         session.confirm_before_quit \
          session.default_tool session.delete_to_trash session.host_tab_title \
          session.row_tag session.agent_command_override \
          session.agent_execution_as session.agent_config_dir \
@@ -201,8 +201,15 @@ ignored-key warnings, then mirror the required rename/prune semantics in the
 modify-template.
 
 Use `aoe settings explain <section>.<field>` to see whether a value is a
-persisted user value or a schema default before adding it to the overlay. Note
-that "equals the schema default" is not sufficient reason to drop a key: AoE
-1.12.1 persisted `session.default_attach_mode = "live_send"` even though the
-default is `tmux`. AoE 1.13.2 uses that one setting for both existing-session
-and new-session attach behavior, which is why it remains pinned explicitly.
+persisted user value or a schema default before adding it to the overlay. A key
+that equals the schema default can still belong there, because AoE may have
+persisted a different user value.
+
+The overlay's `[keybinds]` table swaps two keys in the session list: Enter
+attaches the tmux pane (`activate-alt`) and Tab opens live mode (`activate`).
+Keep both entries together, since AoE ignores either one alone as a key
+conflict. New sessions and clicks on a session row open live mode regardless.
+
+`aoe settings explain` does not cover `[keybinds]`, so the loop above cannot
+check it. After an upgrade, open **Settings > Global > TUI keys & live-send**,
+which lists the effective keys and any ignored entry.
