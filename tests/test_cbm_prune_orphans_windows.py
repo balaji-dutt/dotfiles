@@ -28,11 +28,18 @@ class WindowsCbmPruneOrphansTests(unittest.TestCase):
         self.projects = []
         self.calls = []
         self.failure = None
+        self.version_probes = 0
+        self.version_result = (0, "codebase-memory-mcp 0.0.0", "")
 
     def add(self, name: str, root: Path) -> None:
         self.projects.append({"name": name, "root_path": str(root)})
 
     def fake_run(self, argv, **kwargs):
+        if argv[1:] == ["--version"]:
+            self.version_probes += 1
+            if isinstance(self.version_result, Exception):
+                raise self.version_result
+            return subprocess.CompletedProcess(argv, *self.version_result)
         self.calls.append(argv)
         self.assertEqual(argv[1:3], ["cli", "--json"])
         tool = argv[3]
@@ -228,6 +235,23 @@ class WindowsCbmPruneOrphansTests(unittest.TestCase):
                                      1 if operation == "delete_project" else 0)
                     self.assertEqual(len(self.projects), 2)
 
+    def test_broken_binary_fails_with_or_without_sessions(self) -> None:
+        self.failure = "list_projects"
+        cases = (
+            ((1, "", "missing runtime"), "missing runtime"),
+            ((3221225781, "", ""), "exited 3221225781"),
+            (OSError("not a valid Win32 application"), "not a valid Win32 application"),
+        )
+        for self.version_result, expected in cases:
+            for active in (False, True):
+                with self.subTest(expected=expected, active=active):
+                    code, _, error = self.run_main("--apply", active=active)
+                    self.assertEqual(code, 1)
+                    self.assertIn("ERROR:", error)
+                    self.assertIn("fixture-cbm.exe is broken", error)
+                    self.assertIn(expected, error)
+                    self.assertNotIn("session", error.lower())
+
     def test_pagination_finishes_before_deletion(self) -> None:
         (self.root / "live").mkdir()
         self.projects = [{"name": f"live-{i}", "root_path": str(self.root / "live")} for i in range(1001)]
@@ -235,6 +259,7 @@ class WindowsCbmPruneOrphansTests(unittest.TestCase):
         code, output, error = self.run_main("--apply")
         self.assertEqual(code, 0, error)
         self.assertEqual([call[3] for call in self.calls], ["list_projects"] * 3 + ["delete_project"])
+        self.assertEqual(self.version_probes, 0)
         self.assertEqual([call[-1] for call in self.calls[:3]], ["0", "500", "1000"])
         self.assertIn("1 of 1002 indexes deleted", output)
 
@@ -260,10 +285,12 @@ class WindowsCbmPruneOrphansTests(unittest.TestCase):
                     patch.object(self.module.subprocess, "run", side_effect=hung_cli), \
                     patch.object(self.module.subprocess, "Popen", side_effect=spawn), \
                     patch.object(self.module, "CLI_TIMEOUT_SECONDS", 0.2), \
+                    patch.object(self.module, "VERSION_TIMEOUT_SECONDS", 0.2), \
                     patch.object(self.module, "sessions_active", side_effect=probe), \
                     contextlib.redirect_stderr(io.StringIO()) as error:
                 self.assertEqual(self.module.main(["--cbm", "fixture.exe"]), 0 if active else 1)
                 self.assertIn("did not finish within", error.getvalue())
+                self.assertNotIn("is broken", error.getvalue())
 
 
 @unittest.skipUnless(CHEZMOI, "chezmoi is required")

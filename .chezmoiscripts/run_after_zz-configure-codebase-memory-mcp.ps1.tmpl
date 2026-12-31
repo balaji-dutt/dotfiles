@@ -6,6 +6,7 @@ $CbmPath = Join-Path (Join-Path $HOME ".local") "codebase-memory-mcp.exe"
 # deadline followed by a 120s startup-transition backstop. Kill the CLI sooner
 # and a force-killed lock holder is left for the next run to wait out.
 $CbmTimeoutSeconds = 150
+$CbmVersionTimeoutSeconds = 10
 
 function Invoke-CbmNative {
   param(
@@ -101,6 +102,41 @@ function Invoke-CbmNative {
   }
 }
 
+function Invoke-CbmLaunch {
+  param(
+    [Parameter(Mandatory)][string[]] $Arguments,
+    [Parameter(Mandatory)][string] $Path,
+    [Parameter(Mandatory)][ValidateRange(1, 300)][int] $TimeoutSeconds
+  )
+
+  try {
+    return Invoke-CbmNative -Path $Path -Arguments $Arguments -TimeoutSeconds $TimeoutSeconds -AllowFailure
+  } catch {
+    throw "codebase-memory-mcp binary '$Path' is broken: could not start: $($_.Exception.Message)"
+  }
+}
+
+# --version answers without the daemon admission gate, so only a binary that
+# cannot start fails it. A timeout is inconclusive.
+function Invoke-CbmVersionProbe {
+  param(
+    [Parameter(Mandatory)][string] $Path
+  )
+
+  $probe = Invoke-CbmLaunch -Path $Path -Arguments @("--version") -TimeoutSeconds $CbmVersionTimeoutSeconds
+  if (-not $probe.TimedOut -and $probe.ExitCode -ne 0) {
+    $detail = @($probe.Stdout, $probe.Stderr) |
+      Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+      Join-String -Separator " "
+    if (-not $detail) {
+      $detail = "no output"
+    }
+    throw "codebase-memory-mcp binary '$Path' is broken: --version exited $($probe.ExitCode): $detail"
+  }
+
+  return $probe
+}
+
 # The CBM CLI refuses to start, or waits out its own coordination deadlines,
 # while any other CBM process holds the daemon admission gate. Neither outcome
 # is conclusive until none are running.
@@ -111,7 +147,7 @@ function Invoke-CbmConfigOrSkip {
     [Parameter(Mandatory)][ValidateRange(1, 300)][int] $TimeoutSeconds
   )
 
-  $result = Invoke-CbmNative -Path $Path -Arguments $Arguments -TimeoutSeconds $TimeoutSeconds -AllowFailure
+  $result = Invoke-CbmLaunch -Path $Path -Arguments $Arguments -TimeoutSeconds $TimeoutSeconds
   if (-not $result.TimedOut -and $result.ExitCode -eq 0) {
     return [pscustomobject]@{ Skipped = $false; Value = $result.Stdout }
   }
@@ -124,11 +160,13 @@ function Invoke-CbmConfigOrSkip {
     Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
     Join-String -Separator " "
 
+  $probe = Invoke-CbmVersionProbe -Path $Path
+
   # A killed child can outlive its own timeout, so it must not count as the
   # live session that excuses the failure.
   $live = @(
     Get-Process -Name "codebase-memory-mcp" -ErrorAction SilentlyContinue |
-      Where-Object { $_.Id -ne $result.ProcessId }
+      Where-Object { $_.Id -notin @($result.ProcessId, $probe.ProcessId) }
   )
   if ($live.Count -gt 0) {
     Write-Warning "codebase-memory-mcp CLI did not complete while CBM sessions are active; auto_index was not verified this run. CBM reported: $detail"

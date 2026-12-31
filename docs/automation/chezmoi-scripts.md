@@ -83,9 +83,11 @@ Chezmoi executes scripts in `.chezmoiscripts/` based on filename conventions.
   start its CLI while another CBM process holds the daemon admission gate, so
   when one is running the hooks warn that `auto_index` went unverified and exit
   0 rather than failing the apply. With no CBM process running, a CLI failure is
-  still fatal. The Windows hook additionally bounds each call at 150 seconds and
-  classifies that timeout the same way; the POSIX hook stays unbounded because
-  CBM ends its own startup wait within roughly 130 seconds.
+  still fatal. A binary that also fails `--version` cannot start, so it is
+  reported as broken and is fatal even while sessions run. The Windows hook
+  additionally bounds each call at 150 seconds and treats that timeout like a
+  refused start; the POSIX hook stays unbounded because CBM ends its own
+  startup wait within roughly 130 seconds.
 - The POSIX and Windows CBM prune hooks run after their configure hooks and call
   `assets/cbm-prune-orphans.py --apply`, protecting the chezmoi working tree.
   It deletes an index only when the indexed root is absent and either its
@@ -95,7 +97,7 @@ Chezmoi executes scripts in `.chezmoiscripts/` based on filename conventions.
   survive, as does a root that cannot be checked. It applies the same
   active-session rule as the configure hooks: a CLI failure or a CLI call past
   its 180-second timeout is a warning while CBM sessions run, otherwise an
-  error. Missing Python or a
+  error, and a binary that cannot start is always an error. Missing Python or a
   missing CBM binary is a skip. The Windows hook probes `python3`, `python`,
   then `py -3` for Python 3.9+ and uses the managed binary under `~/.local`
   before PATH. Drive/share roots and incompletely qualified Windows paths
