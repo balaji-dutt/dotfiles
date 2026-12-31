@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import stat
@@ -7,6 +9,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.support.chezmoi_render import CHEZMOI, render_template
 from tests.support.fixtures import (
@@ -28,6 +31,13 @@ log = pathlib.Path({log!r})
 args = sys.argv[1:]
 with log.open("a", encoding="utf-8") as handle:
     handle.write(json.dumps(args) + "\\n")
+version_failure = state.with_name("fail-version")
+if version_failure.exists():
+    sys.stderr.write(version_failure.read_text(encoding="utf-8"))
+    sys.exit(1)
+if args == ["--version"]:
+    print("codebase-memory-mcp 0.0.0")
+    sys.exit(0)
 failure = state.with_name("fail")
 if failure.exists():
     sys.stderr.write(failure.read_text(encoding="utf-8"))
@@ -78,6 +88,9 @@ class Fixture:
 
     def fail_with(self, message: str) -> None:
         self.state.with_name("fail").write_text(message, encoding="utf-8")
+
+    def break_binary(self, message: str) -> None:
+        self.state.with_name("fail-version").write_text(message, encoding="utf-8")
 
     def remaining(self) -> list[str]:
         return [p["name"] for p in json.loads(self.state.read_text(encoding="utf-8"))]
@@ -264,6 +277,50 @@ class CbmPruneOrphansTests(unittest.TestCase):
             self.assertIn("ERROR:", result.stderr)
             self.assertIn("cache is corrupt", result.stderr)
             self.assertNotIn("WARNING:", result.stderr)
+
+    def test_binary_that_cannot_start_is_broken_with_or_without_sessions(self) -> None:
+        for message, expected in (("GLIBC_2.43 not found", "GLIBC_2.43 not found"), ("", "exited 1")):
+            for active in (True, False):
+                with self.subTest(message=message, sessions_active=active), \
+                        isolated_environment(prefix="cbm-prune-nostart-") as env:
+                    fixture = Fixture(env, sessions_active=active)
+                    fixture.add("gone", fixture.root / "gone")
+                    fixture.break_binary(message)
+                    result = fixture.run("--apply")
+
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("ERROR:", result.stderr)
+                    self.assertIn("is broken", result.stderr)
+                    self.assertIn(str(fixture.cbm), result.stderr)
+                    self.assertIn(expected, result.stderr)
+                    self.assertNotIn("WARNING:", result.stderr)
+                    self.assertNotIn("session", result.stderr.lower())
+                    self.assertEqual(fixture.remaining(), ["gone"])
+
+    def test_binary_that_cannot_be_launched_is_broken(self) -> None:
+        with isolated_environment(prefix="cbm-prune-nolaunch-") as env:
+            fixture = Fixture(env, sessions_active=True)
+            write_executable(fixture.cbm, "#!/nonexistent/interpreter\n")
+            result = fixture.run("--apply")
+
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("is broken", result.stderr)
+            self.assertIn("could not start", result.stderr)
+            self.assertNotIn("session", result.stderr.lower())
+
+    def test_version_timeout_is_not_a_binary_fault(self) -> None:
+        module = load_script_module(HELPER, "cbm_prune_orphans")
+        with isolated_environment(prefix="cbm-prune-slow-") as env:
+            hung = write_executable(env.root / "codebase-memory-mcp", "#!/bin/sh\nexec sleep 30\n")
+            for active in (True, False):
+                with self.subTest(sessions_active=active), \
+                        patch.object(module, "VERSION_TIMEOUT_SECONDS", 1), \
+                        patch.object(module, "sessions_active", return_value=active), \
+                        contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    code = module.fail_or_skip(str(hung), module.CbmError("gate is held"))
+                self.assertEqual(code, 0 if active else 1)
+                self.assertIn("gate is held", stderr.getvalue())
+                self.assertNotIn("is broken", stderr.getvalue())
 
     def test_missing_binary_is_skipped(self) -> None:
         with isolated_environment(prefix="cbm-prune-nobin-") as env:

@@ -343,7 +343,8 @@ The Windows hook probes `python3`, `python`, then `py -3` for Python 3.9+ and
 prefers `~/.local/codebase-memory-mcp.exe`. Windows drive/share roots and
 incompletely qualified paths are kept; `--keep` is case-insensitive there.
 A missing interpreter or binary skips pruning. A CLI error or 180-second
-timeout warns and skips while another CBM process runs, otherwise it fails.
+timeout warns and skips while another CBM process runs, otherwise it fails. A
+binary that also fails `--version` is reported as broken and always fails.
 See `docs/automation/claude-mcp.md`.
 
 ### Existing Git hook sync

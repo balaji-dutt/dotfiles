@@ -218,9 +218,12 @@ deadline, then a 120-second startup-transition backstop. While another CBM
 process still holds the daemon admission gate, the CLI either refuses to start
 or spends that budget, and the hook warns that `auto_index` went unverified and
 exits 0 instead of failing the apply. With no CBM process running, both a CLI
-failure and a timeout are still fatal. It intentionally does not restart the
-daemon; the next OpenCode or Claude Code MCP process starts normally and reads
-the setting.
+failure and a timeout are still fatal. After any failure the hook first runs
+`--version`, which skips the admission gate, with a 10-second limit. A non-zero
+exit or a failed launch is reported as a broken binary and fails the apply even
+while CBM processes run; a probe timeout is inconclusive. It intentionally does
+not restart the daemon; the next OpenCode or Claude Code MCP process starts
+normally and reads the setting.
 
 The always-run `zz-prune-codebase-memory-mcp.ps1` hook follows configuration.
 It probes `python3`, `python`, then `py -3` for Python 3.9+ and runs
@@ -231,7 +234,8 @@ populated parent or inside an existing Git working tree. Unavailable mapped/UNC
 parents, drive/share roots, incomplete paths, access errors, and
 case-insensitive `--keep` matches are retained.
 CLI failures and 180-second timeouts warn and skip when another exact-name
-`codebase-memory-mcp.exe` process is found; otherwise they fail the apply.
+`codebase-memory-mcp.exe` process is found; otherwise they fail the apply. A
+binary that also fails `--version` is reported as broken and always fails it.
 Manual helper runs without `--apply` only report candidates.
 
 `windows-bootstrap.ps1` owns `~/.local` in the persistent user `PATH`. Restart

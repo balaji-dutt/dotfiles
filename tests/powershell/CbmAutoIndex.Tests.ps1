@@ -96,6 +96,17 @@ Describe 'CBM auto-index configuration hook' {
     Assert-Matches $failure 'Timed out running'
   }
 
+  It 'reports a binary that cannot be launched as broken' {
+    Mock Get-Process { [pscustomobject]@{ Id = 777; ProcessName = 'codebase-memory-mcp' } }
+
+    Invoke-HookCatchingErrors
+
+    Assert-Matches $script:Failure ([regex]::Escape("'$($script:Binary)' is broken"))
+    Assert-Matches $script:Failure 'could not start'
+    Assert-Equal ($script:Failure -match 'sessions are active|no CBM session') $false
+    Assert-MockCalled Write-Warning -Times 0 -Exactly -Scope It
+  }
+
   It 'passes the script-level budget through the entrypoint default' {
     Mock Invoke-CbmNative {
       $script:ObservedTimeout = $TimeoutSeconds
@@ -118,7 +129,7 @@ Describe 'CBM auto-index configuration hook' {
     Invoke-HookCatchingErrors -Parameters @{ TimeoutSeconds = 1 }
 
     Assert-Equal $script:Failure $null
-    Assert-Equal $script:Calls.Count 1
+    Assert-Equal ($script:Calls -join '|') 'config get auto_index|--version'
     Assert-MockCalled Write-Warning -Times 1 -Exactly -Scope It -ParameterFilter {
       $Message -match 'auto_index was not verified this run' -and $Message -match 'no complete response within 1 seconds'
     }
@@ -146,6 +157,9 @@ Describe 'CBM auto-index configuration hook' {
 
   It 'skips without failing when the CLI will not start while sessions are active' {
     Mock Invoke-CbmNative {
+      if ($Arguments[0] -eq '--version') {
+        return New-CbmResult -Stdout 'codebase-memory-mcp 0.0.0'
+      }
       New-CbmResult -ExitCode 1 -Stderr 'CBM CLI could not start because a pre-coordination generation is active'
     }
     Mock Get-Process { [pscustomobject]@{ Id = 777; ProcessName = 'codebase-memory-mcp' } }
@@ -159,13 +173,73 @@ Describe 'CBM auto-index configuration hook' {
   }
 
   It 'fails with the diagnostic when no live session explains a CLI failure' {
-    Mock Invoke-CbmNative { New-CbmResult -ExitCode 1 -Stderr 'cache is unreadable' }
+    Mock Invoke-CbmNative {
+      if ($Arguments[0] -eq '--version') {
+        return New-CbmResult -Stdout 'codebase-memory-mcp 0.0.0'
+      }
+      New-CbmResult -ExitCode 1 -Stderr 'cache is unreadable'
+    }
     Mock Get-Process { @() }
 
     Invoke-HookCatchingErrors
 
     Assert-Matches $script:Failure 'exited with code 1'
     Assert-Matches $script:Failure 'cache is unreadable'
+    Assert-MockCalled Write-Warning -Times 0 -Exactly -Scope It
+  }
+
+  It 'reports a broken binary even while CBM sessions are active' {
+    Mock Invoke-CbmNative { New-CbmResult -ExitCode 1 -Stderr 'missing runtime library' }
+    Mock Get-Process { [pscustomobject]@{ Id = 777; ProcessName = 'codebase-memory-mcp' } }
+
+    Invoke-HookCatchingErrors
+
+    Assert-Matches $script:Failure ([regex]::Escape("'$($script:Binary)' is broken"))
+    Assert-Matches $script:Failure 'missing runtime library'
+    Assert-Equal ($script:Failure -match 'sessions are active|no CBM session') $false
+    Assert-MockCalled Write-Warning -Times 0 -Exactly -Scope It
+  }
+
+  It 'reports the exit code of a broken binary that prints nothing' {
+    Mock Invoke-CbmNative { New-CbmResult -ExitCode -1073741515 }
+    Mock Get-Process { [pscustomobject]@{ Id = 777; ProcessName = 'codebase-memory-mcp' } }
+
+    Invoke-HookCatchingErrors
+
+    Assert-Matches $script:Failure 'is broken'
+    Assert-Matches $script:Failure '-1073741515'
+  }
+
+  It 'does not call the binary broken when only the version probe times out' {
+    Mock Invoke-CbmNative {
+      if ($Arguments[0] -eq '--version') {
+        return New-CbmResult -TimedOut -ChildProcessId 4343
+      }
+      New-CbmResult -ExitCode 1 -Stderr 'admission gate is held'
+    }
+    Mock Get-Process { [pscustomobject]@{ Id = 777; ProcessName = 'codebase-memory-mcp' } }
+
+    Invoke-HookCatchingErrors
+
+    Assert-Equal $script:Failure $null
+    Assert-MockCalled Write-Warning -Times 1 -Exactly -Scope It -ParameterFilter {
+      $Message -match 'admission gate is held'
+    }
+  }
+
+  It 'does not treat a timed-out version probe as a live session' {
+    Mock Invoke-CbmNative {
+      if ($Arguments[0] -eq '--version') {
+        return New-CbmResult -TimedOut -ChildProcessId 4343
+      }
+      New-CbmResult -ExitCode 1 -Stderr 'cache is unreadable'
+    }
+    Mock Get-Process { [pscustomobject]@{ Id = 4343; ProcessName = 'codebase-memory-mcp' } }
+
+    Invoke-HookCatchingErrors
+
+    Assert-Matches $script:Failure 'cache is unreadable'
+    Assert-Equal ($script:Failure -match 'is broken') $false
     Assert-MockCalled Write-Warning -Times 0 -Exactly -Scope It
   }
 

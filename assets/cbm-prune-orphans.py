@@ -35,6 +35,7 @@ from pathlib import Path, PureWindowsPath
 PAGE_SIZE = 500
 SESSION_PROBE = "codebase-memory"
 CLI_TIMEOUT_SECONDS = 180
+VERSION_TIMEOUT_SECONDS = 10
 LOOKUP_TIMEOUT_SECONDS = 30
 
 
@@ -264,7 +265,33 @@ def sessions_active() -> bool:
     return probe.returncode == 0
 
 
-def fail_or_skip(error: CbmError) -> int:
+def binary_fault(cbm: str) -> str | None:
+    """Return why the binary cannot start, or None if it can or the probe times out.
+
+    CBM answers --version without the daemon admission gate that refuses other
+    commands while a session runs.
+    """
+    try:
+        result = subprocess.run(
+            [cbm, "--version"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+            check=False, timeout=VERSION_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    except OSError as error:
+        return f"could not start: {error}"
+    if result.returncode == 0:
+        return None
+    detail = " ".join(part.strip() for part in (result.stdout, result.stderr) if part.strip())
+    return f"--version exited {result.returncode}: {detail or 'no output'}"
+
+
+def fail_or_skip(cbm: str, error: CbmError) -> int:
+    fault = binary_fault(cbm)
+    if fault:
+        print(f"ERROR: codebase-memory-mcp binary {cbm} is broken: {fault}", file=sys.stderr)
+        return 1
     if sessions_active():
         print(
             "WARNING: codebase-memory-mcp CLI failed while CBM sessions are active; "
@@ -293,7 +320,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         projects = list_projects(cbm)
     except CbmError as error:
-        return fail_or_skip(error)
+        return fail_or_skip(cbm, error)
 
     orphans: list[tuple[Project, Verdict]] = []
     for project in projects:
@@ -310,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 run_tool(cbm, "delete_project", "--project", project.name)
             except CbmError as error:
-                return fail_or_skip(error)
+                return fail_or_skip(cbm, error)
 
     summary = "deleted" if args.apply else "orphaned"
     print(f"INFO: codebase-memory-mcp: {len(orphans)} of {len(projects)} indexes {summary}.")
