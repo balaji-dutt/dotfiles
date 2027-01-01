@@ -65,12 +65,19 @@ multiline arguments; run `oc-commit` and `cc-commit` from PowerShell.
 Microsoft Store app-execution aliases and never installs or upgrades Python.
 Python itself remains an external host prerequisite.
 
-Two other places resolve Python and must skip the same Store aliases, because
+Three other places resolve Python and must skip the same Store aliases, because
 `python3` is present in `PATH` as an app-execution alias that exits 49 with
 "Python was not found" instead of running: the Claude review-gate hooks
-(`.claude/hooks/lib/resolve-python.sh`) and `assets/cz-audit.ps1`
-(`Resolve-PythonCmd`). Both execute each candidate before accepting it rather
-than trusting a lookup, and both fall back to `py -3`.
+(`.claude/hooks/lib/resolve-python.sh`), `assets/cz-audit.ps1`
+(`Resolve-PythonCmd`), and the OpenCode profile sync helper
+(`~/.config/opencode/opencode-sync-workspace-overrides.sh`). All three execute
+each candidate before accepting it rather than trusting a lookup, and all fall
+back to `py -3`.
+
+The PowerShell OpenCode profile runs that sync helper for stacked profiles with
+Git for Windows' `bin\bash.exe`, found next to `git`. It never uses
+`System32\bash.exe` or the `WindowsApps` alias, because both start WSL, which
+cannot open the Windows paths it is given.
 
 The native launcher supports the installed OpenCode and Claude `.exe` commands.
 Configured `.cmd` or `.bat` agent commands are rejected before a worktree is
@@ -80,6 +87,11 @@ launcher gives its Git commands and child agent a process-scoped
 Windows registry policy. The PowerShell commit wrappers pass each argument to
 Git without joining or reparsing it, set agent-specific author and committer
 variables only for the child `git commit` process, and return Git's exit status.
+
+Running the repository test suite inside a long-named `ai-wt` worktree also
+needs `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled=1`,
+which `ai-wt` does not set; without it Python cannot open repository files
+whose full path reaches 260 characters.
 
 For OpenCode, `ai-wt` defaults to the Plannotator build pool and accepts
 `--opencode-profile custom` for the custom pool. It launches `opencode.exe`
@@ -128,8 +140,8 @@ home directory.
 
 ## Windows Apply-Hook Allowlist
 
-Windows ignores `.chezmoiscripts/**` by default and then admits these nineteen
-rendered hook targets:
+Windows ignores `.chezmoiscripts/**` by default and then admits these
+twenty-one rendered hook targets:
 
 | Managed Hook Target | Source Template | Trigger | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -148,16 +160,22 @@ rendered hook targets:
 | `windows-beads-pin.ps1` | `run_after_windows-beads-pin.ps1.tmpl` | after | Reapply the shared exact-version Winget pin and report installed Beads drift |
 | `windows-ffpwa-runtime.ps1` | `run_after_windows-ffpwa-runtime.ps1.tmpl` | after | Run `ffpwa-refresh.ps1 auto`: reinstall the FirefoxPWA runtime and update web apps when Firefox is newer; warn and continue on failure |
 | `windows-opencode-pin.ps1` | `run_after_windows-opencode-pin.ps1.tmpl` | after | Verify installed stable v1 and reassert its Chocolatey hold; no installation or elevation. Without admin rights it skips the pin write and prints an `-EncodedCommand` line to run elevated |
+| `windows-release-sync.ps1` | `run_after_windows-release-sync.ps1.tmpl` | after | Install the newest release asset for each entry in the local `release-sync.json` into a versioned folder behind a `current` junction; no-op without the config ([contract](../tooling/release-sync.md)) |
 | `windows-bootstrap.ps1` | `run_onchange_after_windows-bootstrap.ps1.tmpl` | onchange, after | Reconcile selected user PATH entries and PowerShell profile loading |
 | `windows-sync.ps1` | `run_after_windows-sync.ps1.tmpl` | after | Render or copy the sync outputs documented above |
-| `windows-zz-register-startup-tasks.ps1` | `run_after_windows-zz-register-startup-tasks.ps1.tmpl` | after | Register `Start-WslSshPageant` at logon, with a Startup-folder fallback |
+| `windows-zz-register-startup-tasks.ps1` | `run_after_windows-zz-register-startup-tasks.ps1.tmpl` | after | Register `Start-WslSshPageant` at logon, or write a Startup-folder entry when no enabled task exists and registration is denied |
 | `zz-configure-codebase-memory-mcp.ps1` | `run_after_zz-configure-codebase-memory-mcp.ps1.tmpl` | after | Reconcile and verify cache-local CBM auto-index configuration |
+| `zz-prune-codebase-memory-mcp.ps1` | `run_after_zz-prune-codebase-memory-mcp.ps1.tmpl` | after | Prune absent-root CBM indexes through the shared Python helper |
 
 The browser-policy hook imports registry files only when the feature is enabled.
 A non-elevated apply skips the import with a command for running it separately
-as administrator. The startup hook prefers a per-user scheduled task and writes
-`Start-WslSshPageant.vbs` to the Startup folder only when task registration is
-denied.
+as administrator. The startup hook keeps one Pageant logon entry and prefers the
+scheduled task. When a non-elevated apply cannot replace an enabled task, the
+hook keeps that task and removes the Startup-folder entry, and warns when the
+task's command is out of date. It writes `Start-WslSshPageant.vbs` to the
+Startup folder only when registration is denied and the task is missing or
+disabled. An elevated apply registers or re-enables the task and removes the
+Startup-folder entry.
 
 ## codebase-memory-mcp
 
@@ -203,6 +221,18 @@ exits 0 instead of failing the apply. With no CBM process running, both a CLI
 failure and a timeout are still fatal. It intentionally does not restart the
 daemon; the next OpenCode or Claude Code MCP process starts normally and reads
 the setting.
+
+The always-run `zz-prune-codebase-memory-mcp.ps1` hook follows configuration.
+It probes `python3`, `python`, then `py -3` for Python 3.9+ and runs
+`assets/cbm-prune-orphans.py` with `-I`, `--apply`, and the protected chezmoi
+working tree. The helper prefers `~/.local/codebase-memory-mcp.exe`; a missing
+interpreter or binary skips pruning. It deletes only absent roots under a
+populated parent or inside an existing Git working tree. Unavailable mapped/UNC
+parents, drive/share roots, incomplete paths, access errors, and
+case-insensitive `--keep` matches are retained.
+CLI failures and 180-second timeouts warn and skip when another exact-name
+`codebase-memory-mcp.exe` process is found; otherwise they fail the apply.
+Manual helper runs without `--apply` only report candidates.
 
 `windows-bootstrap.ps1` owns `~/.local` in the persistent user `PATH`. Restart
 OpenCode, Claude Code, and any terminal that predates the installation before

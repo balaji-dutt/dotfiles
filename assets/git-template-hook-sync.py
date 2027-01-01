@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,7 @@ from typing import NoReturn, Sequence
 
 MANIFEST_NAME = ".dotfiles-managed-hooks.json"
 MANIFEST_VERSION = 1
+CHILD_EXIT_GRACE_SECONDS = 5
 LEGACY_HOOK_DIGESTS = {
     "prepare-commit-msg": frozenset(
         {
@@ -389,6 +391,65 @@ def reconcile_repository(
     return result
 
 
+def root_command(template_hooks_dir: Path, root: Path) -> list[str]:
+    return [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "--template-hooks-dir",
+        str(template_hooks_dir),
+        "--repo-root",
+        str(root),
+    ]
+
+
+def stop_child(child: subprocess.Popen[bytes]) -> bool:
+    """Kill a scan, plus its Git processes on POSIX, and report whether it exited."""
+    try:
+        if hasattr(os, "killpg"):
+            os.killpg(child.pid, signal.SIGKILL)
+        else:
+            child.kill()
+    except OSError:
+        child.kill()
+    try:
+        child.wait(timeout=CHILD_EXIT_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def sync_root(template_hooks_dir: Path, root: Path, timeout: float) -> int:
+    """Synchronize one root in a child process that can be abandoned."""
+    info(f"scanning {root}")
+    sys.stdout.flush()
+    child = subprocess.Popen(
+        root_command(template_hooks_dir, root),
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        return child.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        stopped = stop_child(child)
+        warning(
+            f"skipping {root}: no response after {timeout:g}s "
+            "(stalled network mount?)"
+        )
+        if not stopped:
+            warning(f"process {child.pid} is still blocked on {root}")
+        return 0
+    except BaseException:
+        stop_child(child)
+        raise
+
+
+def positive_seconds(value: str) -> float:
+    seconds = float(value)
+    if not 0 < seconds < float("inf"):
+        raise argparse.ArgumentTypeError("must be a positive number of seconds")
+    return seconds
+
+
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -404,12 +465,25 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         type=Path,
         help="repository root or parent directory (repeatable)",
     )
+    parser.add_argument(
+        "--root-timeout",
+        type=positive_seconds,
+        metavar="SECONDS",
+        help="scan each root in its own process and skip it after this long",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = parse_args(argv if argv is not None else sys.argv[1:])
     template_hooks_dir = arguments.template_hooks_dir.expanduser().resolve(strict=False)
+    if arguments.root_timeout is not None and arguments.repo_root:
+        return_codes = [
+            sync_root(template_hooks_dir, root, arguments.root_timeout)
+            for root in arguments.repo_root
+        ]
+        return 1 if any(return_codes) else 0
+
     try:
         sources = managed_hooks(template_hooks_dir)
     except SyncError as exc:

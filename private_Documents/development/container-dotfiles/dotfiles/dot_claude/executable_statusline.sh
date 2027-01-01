@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # renovate: datasource=github-releases depName=Astro-Han/claude-pace
-CLAUDE_PACE_VERSION="v0.9.5"
+CLAUDE_PACE_VERSION="v0.9.7"
 # Claude Code statusline plugin
 # Line1: model (ctx) effort | project (branch) Nf +A -D
 # Line2: bar PCT% CL | 5h used% [⇡⇣pace] countdown  7d used% [⇡⇣pace] countdown
@@ -110,16 +110,17 @@ done
 _stale() { [ ! -f "$1" ] || [ $((NOW - $(stat -f%m "$1" 2>/dev/null || stat -c%Y "$1" 2>/dev/null || echo 0))) -gt "$2" ]; }
 
 # ── Parse stdin + settings in one jq call ──
-# Fields: MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 TIN
+# Fields: MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 TIN ACW_CFG
 # Read settings into a shell var rather than process substitution so the jq
 # --argjson path works on Windows Git Bash (where /proc/<pid>/fd/N used by
 # <(...) is unavailable and --slurpfile silently fails, yielding empty fields).
 HAS_RL=0
-_SETTINGS=$(cat "$HOME/.claude/settings.json" 2>/dev/null)
+_SETTINGS=$(cat "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" 2>/dev/null)
 echo "$_SETTINGS" | jq -e . >/dev/null 2>&1 || _SETTINGS='{}'
-IFS=$'\t' read -r MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 TIN < <(
+IFS=$'\t' read -r MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 TIN ACW_CFG < <(
   jq -r --argjson cfg "$_SETTINGS" \
-    '[(.model.display_name//"?"),(.workspace.project_dir//"."|gsub("\\\\";"/")),
+    'def mkey: ascii_downcase|sub("\\[1m\\]$";"")|sub("^.*anthropic\\.";"")|sub("(@.*|-v[0-9]+(:[0-9]+)?)$";"")|sub("-[0-9]{8}$";"");
+    [(.model.display_name//"?"),(.workspace.project_dir//"."|gsub("\\\\";"/")),
     (.context_window.used_percentage//0|floor),(.context_window.context_window_size//0),
     (.cost.total_cost_usd//0),
     (.effort.level//$cfg.effortLevel//"default"),
@@ -128,38 +129,52 @@ IFS=$'\t' read -r MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 TIN < <(
     (.rate_limits.seven_day.used_percentage//null|if type=="number" then floor else "--" end),
     (.rate_limits.five_hour.resets_at//0),
     (.rate_limits.seven_day.resets_at//0),
-    (if (.context_window.total_input_tokens|type)=="number" then (.context_window.total_input_tokens|floor) else -1 end)]|@tsv' <<<"$input"
+    (if (.context_window.total_input_tokens|type)=="number" then (.context_window.total_input_tokens|floor) else -1 end),
+    ((.model.id//""|mkey) as $id
+      | ([$cfg.modelSettings//{}|objects|to_entries[]|select((.key|mkey)==$id)|.value|objects|.autoCompactWindow|values][0]
+        // $cfg.autoCompactWindow) | if type=="number" then floor else 0 end)]|@tsv' <<<"$input"
 )
 case "${EFF:-default}" in low) EF='low' ;; high) EF='high' ;; xhigh) EF='xhigh' ;; max) EF='max' ;; *) EF='medium' ;; esac
 
-# ── Auto-compact window: track usage against the compaction threshold ──
-# When CLAUDE_CODE_AUTO_COMPACT_WINDOW is set, compaction fires at that token
-# count, not the model's full window. Recompute PCT against it and relabel CTX
-# so the bar measures "distance to compaction", matching the desktop app's bar
-# (e.g. 49.8k / 400.0k). The jq above emits TIN=-1 only when CC omits
-# total_input_tokens entirely (old CC); the ^[0-9]+$ test rejects that and falls
-# back to the full window. A present zero (fresh-session first frame, before the
-# first API response) passes, so the bar measures against the cap from the start
-# instead of flashing the full window while the env var is set.
-ACW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-0}"
-if [[ "$ACW" =~ ^[0-9]+$ ]] && ((ACW > 0)) && [[ "$TIN" =~ ^[0-9]+$ ]]; then
-  # Compaction can't exceed the real window; clamp so the label stays honest.
-  ((CTX > 0 && ACW > CTX)) && ACW=$CTX
-  PCT=$((TIN * 100 / ACW))
-  ((PCT > 100)) && PCT=100
-  CTX=$ACW
+# ── Auto-compact window: line 2 measures against it, line 1 keeps CTX ──
+# used_percentage is against the full window before CC 2.1.336 and against the
+# auto-compact window since, which stdin never names. So recompute it when the
+# size is configured; otherwise infer the window from it (400K is CC's "auto").
+# TIN=-1: old CC omitted total_input_tokens.
+WIN=$CTX
+ACW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-$ACW_CFG}"
+_pct_fits() {
+  local e=$(((TIN * 100 + $1 / 2) / $1))
+  ((e > 100)) && e=100
+  ((e - PCT <= 1 && PCT - e <= 1))
+}
+if [[ "$TIN" =~ ^[0-9]+$ ]]; then
+  if [[ "$ACW" =~ ^[0-9]+$ ]] && ((ACW > 0)); then
+    ((CTX > 0 && ACW > CTX)) && ACW=$CTX
+    PCT=$((TIN * 100 / ACW))
+    ((PCT > 100)) && PCT=100
+    WIN=$ACW
+  elif ((CTX > 400000)); then
+    if _pct_fits 400000; then
+      WIN=400000
+    elif ! _pct_fits "$CTX" && ((PCT > 0)); then
+      WIN=$((TIN * 100 / PCT))
+    fi
+  fi
 fi
 
-# ── Context label (needed by MODEL_SHORT and line 2) ──
-if ((CTX >= 1000000)); then
-  CL="$((CTX / 1000000))M"
-elif ((CTX > 0)); then
-  CL="$((CTX / 1000))K"
-else CL=""; fi
+_window_label() {
+  if (($1 >= 1000000)); then
+    printf '%dM' $(($1 / 1000000))
+  elif (($1 > 0)); then
+    printf '%dK' $(($1 / 1000))
+  fi
+}
+CL=$(_window_label "$WIN")
 
 # ── MODEL_SHORT: strip redundant context label ──
 MODEL=${MODEL/ context)/)}
-[[ "$CTX" -gt 0 && "$MODEL" != *"("* ]] && MODEL="${MODEL} (${CL})"
+[[ "$CTX" -gt 0 && "$MODEL" != *"("* ]] && MODEL="${MODEL} ($(_window_label "$CTX"))"
 # Cap "MODEL EF" at 28 chars; 28 fits the longest effort word ('medium', 6 chars)
 # plus a typical "Sonnet 4.6 (200K)" without ellipsis.
 _ML="${MODEL} ${EF}"

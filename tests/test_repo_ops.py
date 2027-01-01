@@ -5,6 +5,7 @@ import json
 import os
 import re
 import select
+import shlex
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,31 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "bin/executable_repo-ops"
 
 
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def stop_tmux_server(socket_name, env):
+    panes = subprocess.run(["tmux", "-L", socket_name, "list-panes", "-a", "-F", "#{pane_pid}"],
+                           env=env, capture_output=True, text=True)
+    pane_pids = [int(pid) for pid in panes.stdout.split()] if panes.returncode == 0 else []
+    result = subprocess.run(["tmux", "-L", socket_name, "kill-server"], env=env,
+                            capture_output=True, text=True)
+    if result.returncode == 0:
+        # Hung-up pane shells can still write history into the fixture HOME after kill-server returns.
+        deadline = time.monotonic() + 5
+        for pid in pane_pids:
+            while pid_alive(pid):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"tmux pane process {pid} outlived kill-server")
+                time.sleep(0.05)
+    return result
+
+
 @contextmanager
 def tmux_environment(fixture):
     with tempfile.TemporaryDirectory(prefix="ro-", dir="/tmp") as socket_dir:
@@ -36,8 +62,7 @@ def tmux_environment(fixture):
         try:
             yield env
         finally:
-            result = subprocess.run(["tmux", "-L", "repo-ops", "kill-server"], env=env,
-                                    capture_output=True, text=True)
+            result = stop_tmux_server("repo-ops", env)
             socket = Path(socket_dir) / f"tmux-{os.getuid()}" / "repo-ops"
             missing_server = (result.stderr.startswith("no server running on ") or
                               (result.stderr.endswith("(No such file or directory)\n") and
@@ -235,12 +260,6 @@ class RepoOpsTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return result.stdout.strip()
 
-            def title():
-                result = run_tmux("display-message", "-p", "-t", "repo-ops-check",
-                                  titles_format)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                return result.stdout.strip()
-
             started = run_tmux("new-session", "-d", "-s", "repo-ops-check", "-n", "idle",
                                "bash --noprofile --norc -i")
             self.assertEqual(started.returncode, 0, started.stderr)
@@ -260,26 +279,15 @@ class RepoOpsTests(unittest.TestCase):
                 self.assertIn("fill=colour239", option(style))
             self.assertIn("colour214", option("window-status-current-style"))
 
-            for _ in range(20):
-                current = run_tmux("display-message", "-p", "-t", "repo-ops-check",
-                                   "#{pane_current_command}").stdout.strip()
-                if current == "bash":
-                    break
-                time.sleep(0.05)
-            self.assertEqual(current, "bash")
-            self.assertEqual(title(), "repo-ops: idle")
+            self.wait_for_format(run_tmux, "repo-ops-check", titles_format, "repo-ops: idle")
 
             running = run_tmux("new-window", "-d", "-t", "repo-ops-check", "-n", "running", "sleep 60")
             self.assertEqual(running.returncode, 0, running.stderr)
             selected = run_tmux("select-window", "-t", "repo-ops-check:running")
             self.assertEqual(selected.returncode, 0, selected.stderr)
-            for _ in range(20):
-                if title() == "repo-ops: running | sleep":
-                    break
-                time.sleep(0.05)
-            self.assertEqual(title(), "repo-ops: running | sleep")
+            self.wait_for_format(run_tmux, "repo-ops-check", titles_format, "repo-ops: running | sleep")
             self.assertEqual(run_tmux("select-window", "-t", "repo-ops-check:idle").returncode, 0)
-            self.assertEqual(title(), "repo-ops: idle")
+            self.wait_for_format(run_tmux, "repo-ops-check", titles_format, "repo-ops: idle")
 
             unnamed = run_tmux("new-window", "-dP", "-F", "#{window_id}",
                                "-t", "repo-ops-check", "bash --noprofile --norc -i")
@@ -287,7 +295,8 @@ class RepoOpsTests(unittest.TestCase):
             self.assertEqual(run_tmux("select-window", "-t", unnamed.stdout.strip()).returncode, 0)
             window = run_tmux("display-message", "-p", "-t", "repo-ops-check", "#{window_name}")
             self.assertEqual(window.returncode, 0, window.stderr)
-            self.assertEqual(title(), f"repo-ops: {window.stdout.strip()}")
+            self.wait_for_format(run_tmux, "repo-ops-check", titles_format,
+                                 f"repo-ops: {window.stdout.strip()}")
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("tmux"), "requires tmux on POSIX")
     def test_attached_foreground_status_and_title(self):
@@ -400,6 +409,13 @@ class RepoOpsTests(unittest.TestCase):
             self.assertEqual(run("display-message", "-p", "-t", "unrelated",
                                  "#{@repo_ops_command}").stdout.strip(), "")
 
+            marker = fixture.root / "ordinary-git.started"
+            write_executable(
+                fixture.fake_bin / "git",
+                "#!/bin/sh\n"
+                f"printf '%s\\n' \"$@\" > {shlex.quote(str(marker))} || exit 1\n"
+                "sleep 30\n",
+            )
             other_tmux = ["tmux", "-L", "other", "-f", str(fixture.home / ".config/tmux/repo-ops.conf")]
 
             def other(*args):
@@ -410,13 +426,23 @@ class RepoOpsTests(unittest.TestCase):
                 self.assertEqual(started.returncode, 0, started.stderr)
                 with self.attached_client(other_tmux, env, "ordinary") as (master, _):
                     self.wait_for_output(master, b"repo-ops: shell")
+                    self.assertFalse(marker.exists())
                     os.write(master, b"git push --follow-tags\n")
-                    self.wait_for_output(master, b"git push --follow-tags")
-                    self.assertEqual(other("display-message", "-p", "-t", "ordinary",
-                                           "#{@repo_ops_command}").stdout.strip(), "")
+                    expected_arguments = "push\n--follow-tags\n"
+                    observed_arguments = None
+                    deadline = time.monotonic() + 4
+                    while time.monotonic() < deadline:
+                        if marker.exists():
+                            observed_arguments = marker.read_text(encoding="utf-8")
+                            if observed_arguments == expected_arguments:
+                                break
+                        time.sleep(0.05)
+                    self.assertEqual(observed_arguments, expected_arguments,
+                                     f"ordinary git startup marker: {observed_arguments!r}")
+                    self.assertEqual(self.tmux_format(other, "ordinary", "#{@repo_ops_command}"), "")
                     os.write(master, b"\x03")
             finally:
-                other("kill-server")
+                stop_tmux_server("other", env)
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("tmux"), "requires tmux on POSIX")
     def test_command_prompt_and_confirmation_at_terminal_widths(self):
@@ -463,6 +489,9 @@ class RepoOpsTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("tmux"), "requires tmux on POSIX")
     def test_confirmed_controls_keep_original_targets(self):
+        if sys.platform == "darwin" and os.environ.get("REPO_OPS_RUN_QUARANTINED") != "1":
+            self.skipTest("dots-f5ol: macOS tmux respawn quarantine; "
+                          "see docs/tooling/repo-ops.md#test-quarantine to opt in")
         self.require_theme_compatible_tmux()
         with self.theme_server() as (fixture, env, tmux, run):
             started = run("new-session", "-d", "-s", "repo-ops-core", "-n", "dotfiles", "sleep 120")

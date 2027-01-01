@@ -81,9 +81,9 @@ CLI or update the owning repository's metadata before starting that way.
 
 OpenCode Plannotator uses the CLI runtime in both host and devcontainer config.
 That keeps WSL/devcontainer ready messages inside OpenCode's logging path instead
-of letting the embedded runtime write directly to the terminal TUI. Keep
-`PLANNOTATOR_REMOTE=1` for remote browser forwarding behavior, and restart OpenCode
-after changing plugin config.
+of letting the embedded runtime write directly to the terminal TUI. Local WSL2
+desktop sessions leave `PLANNOTATOR_REMOTE` unset; the homelab devcontainer keeps
+its explicit `PLANNOTATOR_REMOTE=1`. Restart OpenCode after changing plugin config.
 
 For diagnostics:
 
@@ -152,15 +152,61 @@ PowerShell and restart OpenCode after applying the change.
 
 Claude Code enables the Plannotator plugin through `~/.claude/settings.json`.
 
-Keep the plugin enabled. It ships hooks and nothing else — a `PreToolUse` hook on
+Keep the plugin enabled. Its `hooks/hooks.json` declares a `PreToolUse` hook on
 `EnterPlanMode` that runs `plannotator improve-context`, and a
-`PermissionRequest` hook on `ExitPlanMode` that runs `plannotator`. Both come
-from the plugin's own `hooks/hooks.json`, so this repo adds no `PermissionRequest`
-entry of its own; a duplicate in `settings.json` would launch `plannotator` twice
-per plan approval, with both instances contending for the same hook stdin.
+`PermissionRequest` hook on `ExitPlanMode` that runs `plannotator`. This repo
+adds no `PermissionRequest` entry of its own; a duplicate in `settings.json`
+would launch `plannotator` twice per plan approval, with both instances
+contending for the same hook stdin.
 
-The plugin does **not** supply the `/plannotator-*` slash commands. Those are
-vendored into this repo — see [Vendored slash commands](#vendored-slash-commands).
+From 0.28 the plugin also ships a Claude Code mod (a hooks module) that is on by
+default in interactive Claude Code 2.1.287 and later. This repo keeps it on:
+the host `~/.plannotator/config.json` template sets `claudeCodeMod: true`, and
+the homelab container leaves `PLANNOTATOR_CLAUDE_MOD` unset. With the mod on:
+
+1. The first `ExitPlanMode` call is denied with "Plan vN is open in
+   Plannotator ... NOT approved" while the review runs in the browser. Claude
+   is not blocked during the review.
+2. The decision (approve, changes requested, annotations) arrives as a new
+   `plannotator` plugin prompt in the session, including AoE/tmux panes.
+3. After approval, Claude calls `ExitPlanMode` again and the mod allows it.
+
+The mod also answers `/plannotator-review`, `/plannotator-annotate` and
+`/plannotator-last` itself, and registers a `plannotator` tool. The classic
+blocking `PermissionRequest` hook still runs for `claude -p` and SDK sessions,
+for Claude Code older than 2.1.287, and whenever `PLANNOTATOR_CLAUDE_MOD=0`
+(also `false`, `off`, `disabled`) is set. The env var wins over the config
+key, and Claude Code reads both only at startup, so restart sessions after
+changing either.
+
+The repo's `ExitPlanMode` hooks work with both flows. The Beads plan-approval
+hook (`PostToolUse`) fires only on the allowed call, never on the mod's denial.
+The mod's handler runs before the `exitplan-freshness-guard.py` `PreToolUse`
+hook, so the guard never sees the denied first call. It does run on the
+allowed call, and it also covers the classic flow and native-dialog approvals.
+
+Ask AI in a plan review behaves differently in remote mode
+(`PLANNOTATOR_REMOTE=1` or `true`, or SSH auto-detection when no recognized
+override is set). Plannotator disables "Ask this session" there, because anyone who
+can reach the review URL could otherwise type into the agent session
+(`createAIRuntime` in upstream `packages/server/ai-runtime.ts`). Ask AI then
+falls back to a separate Agent SDK assistant with no session history. Local
+mode permits the session bridge when the integration supplies it; the
+interactive Claude Code mod supports this flow.
+
+[backnotprop/plannotator#1983](https://github.com/backnotprop/plannotator/issues/1983)
+was answered with local-mode guidance, documented in merged
+[PR #1984](https://github.com/backnotprop/plannotator/pull/1984): local mode
+binds `127.0.0.1`, works with Windows localhost forwarding, and supports the
+same port ranges. On 2026-10-25, the user-reported local Windows desktop/WSL2 test with
+Plannotator 0.28.23 and Claude Code 2.1.310 opened the Windows host browser on
+port `9014` bound to `127.0.0.1`; an Ask AI question about a conversation-only
+phrase appeared in the originating Claude session. This is not SSH or container
+verification.
+
+The plugin does **not** supply the `/plannotator-*` slash command files. Those
+are vendored into this repo — see
+[Vendored slash commands](#vendored-slash-commands).
 
 The managed marketplace registration follows the same `v<plannotator_version>`
 tag as the CLI, with `autoUpdate` disabled. The host refresh hook checks the
@@ -173,9 +219,26 @@ Devcontainers render their own `~/.claude/settings.json` from the mirrored base
 and local settings instead of following a host settings symlink. They only report
 the plugin as aligned after local CLI and plugin readback.
 
-On WSL, shell startup exports `PLANNOTATOR_REMOTE=1` with the configured
-`PLANNOTATOR_PORT`. macOS keeps local browser behavior and does not set remote
-mode.
+On WSL2 and macOS, shell startup leaves `PLANNOTATOR_REMOTE` unset unless it is
+inherited or supplied by the trusted OpenCode env file. The configured
+`PLANNOTATOR_PORT` fallback and workflow ranges are unchanged. For a local
+Windows desktop launch (Windows Terminal, VS Code Remote WSL, or local AoE),
+leave remote mode unset. If SSH variables are present on a same-PC connection
+and Windows can reach the WSL loopback listener, explicitly opt into local mode
+with `PLANNOTATOR_REMOTE=0` (or `false`). Do not force local mode for genuine
+remote access: if the browser cannot reach loopback, keep the required remote
+mode/forwarding setup and expect no same-session bridge. The homelab container's
+remote mode, port publishing, and security boundaries are unchanged.
+
+Browser selection is separate from listener reachability: Plannotator honors
+`PLANNOTATOR_BROWSER` before `BROWSER`; the WSL `wsl-open` browser helper remains
+unchanged. A browser opening successfully does not prove it can reach the URL.
+
+Removing the startup default does not clear an inherited `PLANNOTATOR_REMOTE=1`
+from an existing terminal, AoE process, or tmux server. After applying the two
+managed shell targets, clear that value in the launching context or use a clean
+launcher, then check `printenv PLANNOTATOR_REMOTE` is absent before starting a
+new local session. The templates do not restart existing processes.
 
 Use `claude-plannotator` for concurrent Claude Code sessions. The wrapper gives
 the child process the Claude range, and Plannotator selects a port when review
@@ -185,12 +248,19 @@ If Claude Code does not open the Plannotator UI on ExitPlan:
 
 1. Restart or reload Claude Code after plugin or settings changes.
 2. Confirm `plannotator` is on `PATH` in the Claude Code environment.
-3. Run `/hooks` and confirm `PermissionRequest > ExitPlanMode > plannotator`.
+3. Check which flow is active. With the mod, the first `ExitPlanMode` returns a
+   "Plan vN is open in Plannotator" denial. If the call blocks instead, the
+   classic hook is handling it; run `/hooks` and confirm
+   `PermissionRequest > ExitPlanMode > plannotator`.
 4. Check the Claude Code plugin errors view for Plannotator load errors.
+5. For mod problems, start Claude Code with `PLANNOTATOR_MOD_DEBUG=1` and read
+   `~/.plannotator/claude-code-mod/debug.log`.
 
-If Plannotator shows an older plan than the terminal, the model most likely
-edited the plan file and called `ExitPlanMode` in the same reply. Claude Code
-attaches the plan to that call before the edit runs
+The mod reads the plan from the plan file on disk, so it reviews the current
+text even when the plan file was edited in the same reply as `ExitPlanMode`.
+In the classic flow, if Plannotator shows an older plan than the terminal, the
+model most likely edited the plan file and called `ExitPlanMode` in the same
+reply. Claude Code attaches the plan to that call before the edit runs
 ([anthropics/claude-code#96553](https://github.com/anthropics/claude-code/issues/96553)),
 and Plannotator renders the attached copy. The `PreToolUse` hook
 `exitplan-freshness-guard.py`, declared in `dot_claude/settings-base.json`,
@@ -217,9 +287,12 @@ step never happens. Six tracked files stand in for it:
 | `dot_claude/skills/plannotator-*/SKILL.md` | `apps/skills/claude/plannotator-*/SKILL.md` |
 | `private_dot_config/opencode/commands/plannotator-*.md` | `apps/opencode-plugin/commands/plannotator-*.md` |
 
-Claude Code needs the full skill bodies because nothing intercepts the command —
-each skill runs `plannotator` itself and acts on the output. The OpenCode files
-are frontmatter-only stubs; there, the plugin intercepts the command at runtime.
+In the classic flow, Claude Code needs the full skill bodies because nothing
+intercepts the command — each skill runs `plannotator` itself and acts on the
+output. With the Claude Code mod on, the mod answers these commands before the
+skill body runs; the skills stay for sessions where the mod is off. The OpenCode
+files are frontmatter-only stubs; there, the plugin intercepts the command at
+runtime.
 Do not give the OpenCode stubs a body: it becomes a preamble message, and
 `/plannotator-last` would then annotate that preamble instead of the real reply.
 
@@ -289,10 +362,18 @@ inherit the new environment. Restart OpenCode and Claude Code after updating
 their plugins; existing sessions retain their loaded configuration.
 
 Chezmoi's `~/.plannotator/config.json` modify-template manages only
-`share: "disabled"` and `jina: false`, preserving other Plannotator settings.
-Containers use `PLANNOTATOR_SHARE=disabled` and `PLANNOTATOR_JINA=false`.
-An inherited `PLANNOTATOR_SHARE` or `PLANNOTATOR_JINA` override can change
-effective behavior on the host, so check the runtime environment too. Sharing
+`share: "disabled"`, `jina: false` and `claudeCodeMod: true`, preserving
+other Plannotator settings. Containers use `PLANNOTATOR_SHARE=disabled` and
+`PLANNOTATOR_JINA=false`, and leave `PLANNOTATOR_CLAUDE_MOD` unset so the mod
+stays on. They also set `PLANNOTATOR_DATA_DIR=/home/vscode/.plannotator`:
+without it, Plannotator uses `$XDG_DATA_HOME/plannotator` whenever
+`~/.plannotator` does not exist and `XDG_DATA_HOME` is set (the base image sets
+it), and approved plans would land outside the `~/.plannotator/plans/` root the
+Beads plan handoff accepts. An inherited
+`PLANNOTATOR_SHARE`, `PLANNOTATOR_JINA` or `PLANNOTATOR_CLAUDE_MOD` override
+can change effective behavior on the host, so check the runtime environment
+too. The `--runtime` check rejects each of these overrides, including a
+`PLANNOTATOR_CLAUDE_MOD` value that turns the mod off. Sharing
 disabled removes the sharing workflow; disabling Jina uses direct fetching
 instead of Jina's extraction. Neither setting is a network sandbox.
 
@@ -308,12 +389,25 @@ default_tool = "opencode"
 claude = "claude-plannotator"
 opencode = "opencode-plannotator"
 
+[session.agent_execution_as]
+claude = "claude"
+
+[session.agent_config_dir]
+claude = "~/.claude"
+
 [session.agent_detect_as]
 opencode-custom = "opencode"
 
 [session.custom_agents]
 opencode-custom = "opencode-plannotator-custom"
 ```
+
+AoE 1.22 and later refuse to resume a recorded conversation through a wrapper
+unless `agent_execution_as` and `agent_config_dir` declare the native agent and
+its store. Keep `~/.claude` literal: AoE leaves `CLAUDE_CONFIG_DIR` unset only
+for that spelling, and an expanded path makes Claude read
+`~/.claude/.claude.json` instead of `~/.claude.json`. OpenCode sessions carry no
+recorded conversation ID, so their wrappers need no declaration.
 
 The managed host AoE config emits these overrides on Linux and macOS targets.
 Native Windows does not receive the Bash wrapper override.
@@ -526,6 +620,31 @@ settings apply across both host and devcontainer ranges.
 
 ## Manual smoke test
 
+### WSL2 local Ask AI session
+
+From the local Windows desktop, with interactive Claude Code and its mod enabled:
+
+1. Check `SSH_TTY` and `SSH_CONNECTION` are absent, then start
+   `env -u PLANNOTATOR_REMOTE claude-plannotator`. For a deliberate same-PC SSH
+   test with reachable loopback, use `PLANNOTATOR_REMOTE=0 claude-plannotator`.
+2. Tell the agent a unique phrase to remember only in the conversation. Ask for
+   a tiny no-op plan without including that phrase in the plan, and instruct it
+   not to edit files or implement anything.
+3. When the plan opens, confirm the listener is `127.0.0.1` on a port within
+   `9014-9019` (for example with `ss -ltnp`) and the Windows browser can load it.
+4. In Ask AI, ask for the remembered phrase. Confirm the question and answer
+   appear in the originating Claude session. A generic SDK answer without the
+   conversation history is not a same-session success.
+5. Close the review without approving implementation. Do not save the phrase or
+   transcript into tracked files.
+
+If the browser opens but cannot load the page, check localhost forwarding and
+the listener address separately from browser selection. If the page loads but
+Ask AI lacks the conversation, check the effective remote-mode value and the
+interactive mod flow. This procedure does not verify OpenCode or containers.
+
+### Review and slash-command smoke tests
+
 For Claude Code, start `claude-plannotator`, ask for a tiny plan, and stop
 before editing:
 
@@ -533,9 +652,11 @@ before editing:
 Enter plan mode and draft a plan for a tiny no-op change: add a temporary comment to README.md, then stop and ask for approval before editing anything.
 ```
 
-When Claude Code requests approval to exit plan mode, the Plannotator UI should
-open on one of `9014..9019` on host/WSL or `10014..10019` in the devcontainer.
-Do not approve the README edit unless a real edit is desired.
+When Claude Code calls `ExitPlanMode`, the mod denies the first call with
+"Plan vN is open in Plannotator" and the Plannotator UI should open on one of
+`9014..9019` on host/WSL or `10014..10019` in the devcontainer. The decision
+returns as a `plannotator` plugin prompt. Do not approve the README edit unless
+a real edit is desired.
 
 Plannotator slash commands are typed into the OpenCode or Claude Code input box.
 They are not shell commands.

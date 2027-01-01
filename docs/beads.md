@@ -13,20 +13,34 @@ database (`hliac`) with its own remote — see `docs/devcontainers.md`.
 
 - **Backend:** Dolt. `bd` auto-starts and manages a project-local `dolt
   sql-server` (`dolt.shared-server: false`, `dolt.mode: server`) on
-  `127.0.0.1`. No `dolt.port` is tracked in git. On non-WSL2 POSIX hosts, `bd`
-  chooses a per-project runtime port. In WSL2 the port has to stay put, because
+  `127.0.0.1`. No `dolt.port` is tracked in git. With no port configured, `bd`
+  binds a free port the OS assigns, so on non-WSL2 POSIX hosts the port can
+  change after every `bd dolt stop`. In WSL2 the port has to stay put, because
   the native-Windows client dials it: `.envrc` derives a stable per-checkout
-  value, exports it as `BEADS_DOLT_SERVER_PORT`, **and** pins it as `dolt.port`
-  in gitignored `.beads/config.local.yaml`. `bd` records the active port in
-  `.beads/dolt-server.port` in both cases.
+  value and pins it as `dolt.port` in gitignored `.beads/config.local.yaml`.
+  `bd` records the active port in `.beads/dolt-server.port` in both cases.
 
-  The pin is what actually fixes the port; exporting the variable alone does
-  not, because `bd` does not reliably bind the per-project port its own
-  `bd dolt start --help` describes. Do not move the pin into `.beads/config.yaml`
-  or `.beads/metadata.json` — both are tracked, and every host needs a different
-  port. `.envrc` writes the pin only when the key is absent, so a fresh clone
-  self-heals on the first `cd`; an existing pin wins and is exported as-is, so
-  the file and the variable cannot drift apart.
+  Fresh pins use `20000 + (checksum % 12768)` to stay in `20000–32767`.
+  This stays below Windows' default dynamic range and the WinNAT reservation
+  blocks observed at or above `32768`, as well as Linux's usual ephemeral-range
+  floor of `32768`. Check the host's actual Windows exclusions with
+  `netsh int ipv4 show excludedportrange protocol=tcp` from native Windows;
+  other exclusions can occur below that boundary.
+
+  `.envrc` writes the pin only when the key is absent, so a fresh clone
+  self-heals on the first `cd` and an existing pin is never rewritten. It does
+  not export the value as `BEADS_DOLT_SERVER_PORT`: newer `bd` treats that
+  variable as an externally managed server and stops auto-starting it. Do not
+  move the pin into `.beads/config.yaml` or `.beads/metadata.json` (both are
+  tracked, and every host needs a different port), and do not use
+  `bd dolt set port`, which writes `metadata.json` and also marks the server
+  external.
+
+  `bd dolt show` prints the port sources in priority order: the variable, the
+  port file, `listener.port` in the data dir's `.beads/dolt/config.yaml`, then
+  `dolt.port`, then `metadata.json`. A `listener.port` that disagrees with the
+  pin therefore wins; keep the two equal or delete `listener.port` with the
+  server stopped.
 - **Data dir:** `<repo>/.beads/dolt/` (the `dots` database lives at
   `.beads/dolt/dots/`). The whole `dolt/` tree and the `dolt-server.*` runtime
   files are git-ignored (`.beads/.gitignore`). `.beads/config.yaml` and
@@ -215,11 +229,54 @@ verify the effective setting with `bd metrics status`; it must report `OFF`.
   defect in it. The scan is deliberately conservative:
   warning text needs human review, and an unreported problem can still evade
   the keyword check. The 14-day quarantine remains the independent defense.
+- Every matching line of a successor's notes is reported. After reviewing a
+  line, record it in `configs/beads-release-note-acks.json` with the matched
+  `line`, its `pattern` (`data loss`, `corruption`, `retraction` or
+  `recovery`), a `reason`, and a `reviewed` date. The guard prints the entry to
+  paste beside each unacknowledged line. An acknowledged line prints as INFO and
+  stays acknowledged in every later release that repeats it; a new matching
+  line blocks again. A term that wraps over a line break is matched and
+  reported with both lines joined. An entry that no longer matches anything
+  is reported as stale and can be removed. Acknowledge a line only when it
+  describes no defect in the proposed release, or only a harmless one that
+  cannot lose or damage data or stop the store working. For a harmless
+  defect, say so in the `reason` and state what limits it.
+- The guard also prints, as INFO only, the notes for every release the pin
+  change adopts: each release after the pin on the merge request's target
+  branch, up to and including the proposed one, prereleases included. For each
+  it prints the release URL, the summary and the upgrade-notes and known-issues
+  sections of that release's `CHANGELOG.md` section at the proposed tag, the
+  matching sections of its GitHub release page, and any line that uses a
+  hazard term. Upstream release pages often defer to the changelog's
+  release-candidate sections, so read this output before merging. It never
+  changes the exit status, and it is skipped with an INFO line when the target
+  branch pin or the changelog cannot be read. `--base-ref` names the ref
+  holding the current pin; `--changelog-file` reads a local changelog.
 - The same guard fetches bd's `cmd/bd/doctor/fix/clone_local_fks.go` at the
   proposed tag and fails when its key list differs from the lists in
   `assets/beads-sync.sh` and `assets/beads-sync.ps1`, naming each key added or
   removed. It fails closed when the file is missing or cannot be parsed.
   `--clone-local-fks-file` reads a local copy instead.
+- Both rules add a note to the merge request description with the
+  **Upgrade rehearsal** command for that branch, and the guard prints the same
+  command at the end of its CI log.
+- Both rules set `rebaseWhen: "behind-base-branch"`. The guard reads the Beads
+  pin from the merge request's branch, so a Dolt branch based on a `main` from
+  before a Beads bump still carries the old pin and fails on releases `main`
+  has already adopted. Renovate rebases these branches on each run where
+  `main` has moved; it does not run between schedules, so after merging one of
+  two open merge requests, run Renovate again before reading the other's
+  `beads-release-notes` result. On any run the branch can also move to a
+  newer release that has passed the 14-day quarantine. Rerun the rehearsal
+  when the proposed version changes.
+- Dolt has its own rule, placed before the Beads rule. It groups the
+  `.chezmoidata.yaml` `dolt_version` pin with the homelab-IaC devcontainer
+  `DOLT_VERSION` pin as "beads dolt engine", waits 14 days, never automerges,
+  and uses the same `renovate/beads-core-*` branch prefix, so a Dolt bump
+  arrives as its own merge request and runs the same CI jobs as a Beads bump.
+  On that branch the Beads pins are unchanged, so the release-note guard
+  reports no adopted range and still scans newer Beads releases. It does not
+  read Dolt's release notes.
 - The annotated `beads_version` and `dolt_version` pins in `.chezmoidata.yaml`
   use the `github-releases` datasource, so Renovate proposes upstream releases
   without routing installation through npm. `configs/mise_wsl2.toml` is a
@@ -231,6 +288,9 @@ coordinated recovery update:
 ```sh
 python3 assets/check-beads-release-notes.py
 ```
+
+On a checkout of the Renovate branch, `--base-ref origin/main` is the default
+outside CI, so fetch `origin` first to compare against the current pin.
 
 An urgent recovery can still be pinned manually in both files in one reviewed
 change. Do not weaken the quarantine, split the pins, or waive a warning merely
@@ -387,13 +447,12 @@ rather than the binary, and `wsl --cd <linux-path>` fails with
 `Wsl/ERROR_PATH_NOT_FOUND`. The working form exports the pageant socket and the
 mise shims explicitly, then runs the command under `direnv exec`.
 
-`direnv exec` is not cosmetic. `beads-sync.sh push` restarts the Dolt server, and
-without `.envrc` loaded the restart binds a fresh port instead of the
-deterministic per-checkout one — leaving the client chasing drift after every
-push. The `bd` preflight recovers from that by re-reading
-`.beads/dolt-server.port`, but the delegation should not cause it in the first
-place. If `direnv` is missing or the `.envrc` is not allowed, the command still
-runs, just without the pinned port.
+`direnv exec` supplies `BEADS_DOLT_CLI_DIR`, which points the `dolt` CLI at this
+checkout's data dir. The port does not depend on it: `beads-sync.sh push`
+restarts the Dolt server, and `bd` reads the `dolt.port` pin from
+`.beads/config.local.yaml` with or without `.envrc` loaded. If the port does
+move (a missing pin, or a `listener.port` that disagrees with it), the `bd`
+preflight recovers by re-reading `.beads/dolt-server.port`.
 
 **When WSL2 is down there is no Windows fallback, by design.** Wait, or work in
 WSL2. Do not stand up a local database and reconcile it later: two environments
@@ -432,12 +491,14 @@ The platform-selected roots and machine directories are:
 | Platform | Root | Machine key |
 | --- | --- | --- |
 | WSL2 | `/mnt/devdrive` | `<hostname>-<WSL_DISTRO_NAME>` |
-| macOS | `/Volumes/devdrive` | `<hostname>-macos` |
+| macOS | `/Volumes/devdrive` | `<LocalHostName>-macos` |
 | native Windows | `V:\` | `<computername>-windows` |
 
 Components are lowercased, runs outside `[a-z0-9._-]` become `-`, and leading
 or trailing separators are removed. Thus `Ubuntu-24.04` remains distinct from
-another WSL distro on the same host. Snapshots land under
+another WSL distro on the same host. macOS reads `scutil --get LocalHostName`
+because `hostname` there changes with DHCP, Tailscale, and mDNS; it falls back
+to `hostname` only when scutil fails. Snapshots land under
 `<root>/beads-snapshots/dots/<machine>/`. Generic Linux and devcontainers have
 no default root. The mirrored devcontainer wrappers also skip their separate
 `hliac` database because the automatic hook is scoped to `dots`.
@@ -466,7 +527,14 @@ Set `BD_AUTO_SNAPSHOT=0` to opt out of throttled wrapper and push snapshots. It
 does not suppress forced manual, pull, or `--backup` snapshots. Test or unusual
 hosts can override `BD_SNAPSHOT_ROOT`, `BD_SNAPSHOT_MACHINE`,
 `BD_SNAPSHOT_INTERVAL_SECONDS`, `BD_SNAPSHOT_RETENTION`, and
-`BD_SNAPSHOT_DEADLINE_SECONDS`.
+`BD_SNAPSHOT_DEADLINE_SECONDS`. A Bonjour name conflict can rename the macOS
+LocalHostName (for example to `...-2`), which starts a new machine directory;
+set `BD_SNAPSHOT_MACHINE` to pin the key.
+
+On the macOS NFS mount every snapshot gets a 4 KB `._` AppleDouble companion.
+macOS stores its `com.apple.provenance` attribute there because the server
+cannot hold xattrs, and the attribute cannot be removed. The companion is
+renamed and deleted with its snapshot, so retention also prunes it.
 
 These JSONL files are a portable recovery floor, not a full database backup.
 `--all` includes issues plus labels, dependencies, comments, infra items,
@@ -519,6 +587,117 @@ Windows was briefly a fourth (2026-08-01 to 2026-08-12) and is now a client of
 the WSL2 server, so it holds nothing to sync — see **Windows client mode**
 above. The JSONL-only satellite mode it ran before that was retired on
 2026-08-12 and lives in [`archive/docs/beads.md`](../archive/docs/beads.md).
+
+## Upgrade rehearsal
+
+Merging a `renovate/beads-core-*` merge request is a deployment: the next
+`chezmoi apply` on each machine installs the new `bd` or `dolt` against the
+live database. CI cannot test that, because the database is private.
+`assets/beads-upgrade-rehearsal.py` runs the proposed binaries against a copy
+of the real database first.
+
+Run it on the machine that hosts the Dolt database, from the main checkout:
+
+```sh
+git fetch origin
+python3 assets/beads-upgrade-rehearsal.py \
+  --ref origin/renovate/beads-core-clients --stop-server
+```
+
+`--ref` names the branch whose `.chezmoidata.yaml` holds the proposed pins. A
+tool whose pin equals the installed version keeps the installed binary, so a
+Beads bump is rehearsed with the current Dolt and a Dolt bump with the current
+`bd`. `--bd` and `--dolt` override the pins. Each Renovate merge request for
+these tools carries the exact command in its description, and the
+`beads-release-notes` job prints it.
+
+What it does:
+
+1. Fetches the proposed binaries with `assets/beads-toolchain.py` into
+   `${XDG_CACHE_HOME:-~/.cache}/dotfiles/beads-toolchain/`. The installed
+   binaries are never replaced.
+2. Stops the live Dolt server, copies `.beads/dolt` and the workspace state
+   files to a restore point, restarts the server and checks it answers.
+   `--stop-server` is required when the server is running. `bd` commands in
+   other sessions fail or wait while it is down, which lasts as long as one
+   copy of the database. If another session restarts the server during the
+   copy, the copy is discarded and the run is refused.
+3. Builds a scratch project from the restore point with its own HOME, git
+   repository and port, telemetry disabled, and every Dolt remote removed.
+   It refuses to continue if a remote remains.
+4. Opens the copy with the installed binaries and records a baseline: the
+   issue export, the row count of every table, the foreign keys, and the
+   recorded `bd` version.
+5. Switches to the proposed binaries. Before using the scratch server it
+   confirms with `ps` that the process serves the scratch project and is not
+   on the live port. It then checks that the store opens, `bd migrate schema`
+   is clean, `bd` reports the proposed version and the store records it,
+   every issue exports unchanged, no table lost rows, the
+   clone-local foreign keys survive, a create/note/close round-trip reads
+   back, the plan-approval gate helper answers for an open and a closed
+   issue, and `beads-sync.sh status` runs.
+6. Stops the scratch server and re-reads the live store's recorded `bd`
+   version, which must be unchanged.
+
+From bd 1.4.0 a new `bd` refuses a store with pending migrations, reads
+included, until someone consents with `bd migrate schema`. When the proposed
+`bd` refuses the copy that way, the rehearsal says so as INFO, runs
+`bd migrate schema` on the copy as a check of its own, and carries on with the
+rest of step 5. Any other failure to open the copy still fails the run. More
+INFO lines can follow:
+
+- If the store still records the old `bd` version after that migration, the
+  rehearsal runs `bd migrate` as a further check, before it compares the data,
+  and tells you to run it once after the real upgrade.
+- If the schema version moved, it tries the installed `bd` against the
+  migrated copy, reports whether that `bd` is refused, and points at
+  **Schema migrations**. A refusal means the upgrade is one-way on that
+  database.
+
+A pass on a run that migrated means the migration works on a copy of this
+database. The copy has no Dolt remote, so bd's remote-migrate gate is not
+exercised, and the run does not migrate or order the fleet.
+
+Each check prints `PASS` or `FAIL`, and the run ends with `RESULT: PASS` or
+`RESULT: FAIL`. Exit status 0 is a pass, 1 means a check failed or the run
+crashed, and 2 means it refused before the proposed binaries ran. The report,
+both exports and `bd doctor` output are kept under
+`${XDG_STATE_HOME:-~/.local/state}/dotfiles/beads-rehearsal/runs/<stamp>/`.
+On a pass the scratch project is deleted; `--keep` retains it.
+
+The untouched copy from step 2 stays under
+`.../beads-rehearsal/restore-points/<stamp>/.beads` as the restore point for
+the real upgrade. Only the newest restore point for a project is kept, so the
+next rehearsal that takes one replaces it: rehearsing a second merge request
+before the first upgrade has settled discards the copy taken before the first.
+`--no-restore-point` copies the database once and keeps nothing.
+
+To restore after a failed real upgrade: reinstall the previous pins, run
+`bd dolt stop`, move the damaged `.beads/dolt` aside, copy the restore point's
+`dolt` directory and `.local_version` file back into `.beads`, and run
+`bd dolt start`. Anything written after the restore point was taken is not in
+it, so export first with `bd export --all -o <file>` if the damaged store
+still opens. `metadata.json` and `config.yaml` are tracked, so restore them
+with git if the upgrade rewrote them. The restore point holds no Dolt remote
+cache; the next `beads-sync.sh pull` rebuilds it.
+
+Merge checklist for a `renovate/beads-core-*` merge request:
+
+1. Read the adopted-range notes the `beads-release-notes` job prints, and
+   acknowledge or act on any blocking line.
+2. Run the rehearsal on the database host and get `RESULT: PASS`.
+3. Note the restore point path it prints.
+4. If the rehearsal reports that the schema version moved, plan the fleet
+   migration in **Schema migrations** before merging: the merge installs the
+   new `bd` on each machine's next `chezmoi apply`, and from bd 1.4.0 that `bd`
+   refuses the store until it is migrated. Then merge and carry out that plan.
+   If the schema did not move, just merge.
+
+Limits: the rehearsal covers one machine's database. It does not test Windows
+client behaviour with a new `bd.exe`, or two machines running different
+versions during a rollout. A server that `bd dolt start` launches without
+writing its pid file cannot be identified and is left running; the run reports
+that the scratch server did not start.
 
 ## Schema migrations (bd version bumps)
 
@@ -820,12 +999,12 @@ exactly, so nothing re-runs.
 
 The command automates the four traps the manual run hit:
 
-- **Wrong-server attach.** `.envrc` exports a per-checkout
-  `BEADS_DOLT_SERVER_PORT`, WSL2 distros share `127.0.0.1`, and `bd init`
-  adopts whatever answers on that port (2026-08-01: it stamped a live
-  database with a scratch project identity). init stops this checkout's
-  server, aborts if the port (when `BEADS_DOLT_SERVER_PORT` is set) still
-  has a listener, forces
+- **Wrong-server attach.** WSL2 pins a per-checkout `dolt.port`, WSL2
+  distros share `127.0.0.1`, and `bd init` adopts whatever answers on that
+  port (2026-08-01: it stamped a live database with a scratch project
+  identity). init stops this checkout's server, aborts if the pinned port
+  (`BEADS_DOLT_SERVER_PORT` when set, otherwise `dolt.port` from
+  `.beads/config.local.yaml`) still has a listener, forces
   `BEADS_DOLT_CLI_DIR` to this checkout, and verifies the new server is
   serving the database it just created before touching anything.
 - **Remote-derived init.** If `bd init` can see a git `origin` or a
@@ -834,13 +1013,15 @@ The command automates the four traps the manual run hit:
   (caught by the script's own assertion in a test clone, 2026-08-01). init
   temporarily renames `origin` and hides `.beads/config.local.yaml` /
   `BD_SYNC_REMOTE` while `bd init` runs, restoring them immediately after
-  (even on failure). The same visibility also feeds the
-  [#5068](https://github.com/gastownhall/beads/issues/5068) push hazard: bd
-  derives Dolt remotes from the git origin — in this repo, the PUBLIC
-  dotfiles repo. After init, the script removes every Dolt remote that does
-  not match `sync.remote` and re-adds the private one as `origin`. It also
-  restores `.beads/config.yaml` if bd leaked `sync.remote` into it, and warns
-  (without auto-resetting) if bd created unsolicited git commits.
+  (even on failure). A stand-in `config.local.yaml` holding only the
+  `dolt.port` pin stays visible, so the new server binds the pinned port
+  rather than one Dolt might record as `listener.port`. The same visibility
+  also feeds the [#5068](https://github.com/gastownhall/beads/issues/5068)
+  push hazard: bd derives Dolt remotes from the git origin — in this repo, the
+  PUBLIC dotfiles repo. After init, the script removes every Dolt remote that
+  does not match `sync.remote` and re-adds the private one as `origin`. It
+  also restores `.beads/config.yaml` if bd leaked `sync.remote` into it, and
+  warns (without auto-resetting) if bd created unsolicited git commits.
 - **Identity mismatch.** The tracked `metadata` table rides in with the
   reset, so the DB then carries the shared project identity while
   `.beads/metadata.json` still holds the throwaway one from init — bd refuses
@@ -1225,6 +1406,7 @@ else. Move it aside rather than deleting, so the old copy is the rollback:
 bd export --all -o ~/dots-local-only-$(date +%Y%m%d).jsonl   # floor, always
 bd dolt stop
 mv .beads/dolt/dots/.dolt/git-remote-cache ~/dots-git-remote-cache-$(date +%Y%m%d)
+bd dolt start                    # stop removed .beads/dolt-server.port, which beads-sync needs
 ./assets/beads-sync.sh pull      # rebuilds the mirror; expect "merge successful"
 ./assets/beads-sync.sh push
 ```
@@ -1238,6 +1420,42 @@ Compare `dolt version` across machines against the `dolt_version` pin in
 never tested. Since 2026-08-15 both tools are pinned from that one file and
 neither is Homebrew-managed, so the drift the theory depends on should no longer
 arise on its own.
+
+### Remote mirror has a broken ref
+
+A pull fails with credential advice even though `ssh -T git@gitlab.com` works:
+
+```
+error on line 1 for query call dolt_pull('origin','main'): Error 1105 (HY000): failed to get remote db; warning: ignoring broken ref refs/dolt/remotes/origin/dolt/data/last
+hint: dolt does not support interactive credential prompts
+hint: run `ssh-add <key>` to pre-load your key for SSH remotes
+```
+
+dolt appends those hints to every git failure. They are not the problem here. The
+`warning:` line is: git found a ref in dolt's mirror of the remote (the
+`git-remote-cache` from **Sync wedge** above) that it cannot read. Diagnosed
+2026-11-17 on the WSL2 Debian peer. The loose ref file was 0 bytes, and its mtime
+matched the last second of the previous boot's journal (`journalctl -b -1` ended
+with `systemd: Shutting down`). The mirror was being written when the WSL VM shut
+down for a Windows restart, and the ref's contents never reached disk.
+
+`beads-sync pull` and `push` check the mirror before restarting the server and
+refuse with `git cannot read the refs in dolt's mirror of the sync remote`. To
+confirm by hand:
+
+```bash
+for CACHE in .beads/dolt/dots/.dolt/git-remote-cache/*/repo.git; do
+  git --git-dir "$CACHE" for-each-ref >/dev/null   # prints "ignoring broken ref ..."
+  git --git-dir "$CACHE" fsck --connectivity-only  # "invalid sha1 pointer 0000..."
+done
+```
+
+Fix it with the move-aside block in **Sync wedge**: stop the server, move
+`git-remote-cache` aside, start the server again, and run
+`./assets/beads-sync.sh pull`. That pull
+rebuilds the mirror from the remote (about 35 MB for `dots`). Hand-deleting the
+one bad ref file also silences git, but it leaves the stale value from
+`packed-refs` behind, and nobody has tested how dolt treats that.
 
 ### Windows peer: `fork/exec ... Not enough memory resources`
 

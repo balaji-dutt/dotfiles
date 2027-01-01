@@ -32,8 +32,12 @@ test.after(async () => {
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const gate = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 async function until(predicate) {
-  for (let n = 0; n < 200; n++) { if (await predicate()) return; await tick(); }
-  assert.fail('synthetic operation did not settle');
+  const deadline = performance.now() + 5000;
+  while (!await predicate()) {
+    const remaining = deadline - performance.now();
+    assert.ok(remaining > 0, 'synthetic operation did not settle within 5 seconds');
+    await new Promise(resolve => setTimeout(resolve, Math.min(5, remaining)));
+  }
 }
 async function logs(directory) {
   const result = [];
@@ -448,6 +452,37 @@ for (const code of ['EACCES', 'ENOSPC', 'partial']) test(`write failure ${code} 
   assert.ok(!JSON.stringify(result).includes('rawFailureSynthetic'));
   const read = await f.call('read'); assert.equal(read.records.length, 0);
   if (code === 'partial') { assert.equal((await fs.stat((await f.files())[0])).size, 9); assert.equal(read.malformedLines, 1); }
+});
+
+for (const code of ['ENOSPC', 'partial']) test(`write failure ${code} settles after more than 200 event-loop turns`, async t => {
+  const entered = gate(); const delayed = gate();
+  let writes = 0;
+  const f = await fixture(t, { fs: faultFS(async (key, args, fd, filename, run) => {
+    if (key !== 'write') return run();
+    if (code === 'partial' && writes++ === 0) return fd.write(args[0], args[1], 9, args[3]);
+    entered.resolve(); await delayed.promise;
+    throw Object.assign(new Error('TOKEN=delayedFailureSynthetic'), { code });
+  }) });
+  await f.call('start', { confirm: 'start' }); f.push(asked()); await entered.promise;
+  const pending = await f.call('status');
+  assert.equal(pending.counts.observed, 1); assert.equal(pending.counts.errors, 0);
+  assert.equal(pending.recording, true); assert.equal(pending.draining, true);
+  let turns = 0;
+  const release = (async () => {
+    for (; turns < 401; turns++) await tick();
+    delayed.resolve();
+  })();
+  try { await until(async () => (await f.call('status')).counts.errors > 0); }
+  finally { await release; }
+  assert.equal(turns, 401);
+  const result = await f.call('status');
+  assert.equal(result.recording, false); assert.equal(result.incomplete, true);
+  assert.equal(result.counts.written, 0); assert.equal(result.counts.dropped, 1); assert.equal(result.counts.errors, 1);
+  assert.ok(!JSON.stringify(result).includes('delayedFailureSynthetic'));
+  const read = await f.call('read'); assert.equal(read.records.length, 0);
+  const expectedBytes = code === 'partial' ? 9 : 0;
+  assert.equal((await fs.stat((await f.files())[0])).size, expectedBytes);
+  assert.equal(read.malformedLines, code === 'partial' ? 1 : 0);
 });
 
 test('global queue exhaustion affects only the overloaded handle and keeps accepted writes', async t => {

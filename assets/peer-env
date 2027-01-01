@@ -40,12 +40,20 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Callable
 
 sys.dont_write_bytecode = True
+
+if os.name == "nt":
+    import peer_env_windows as windows
+
+WINDOWS_REFUSALS = (windows.Refused,) if os.name == "nt" else ()
+CANCEL_SIGNALS = ((signal.SIGTERM, signal.SIGINT, signal.SIGBREAK) if os.name == "nt"
+                  else (signal.SIGTERM, signal.SIGHUP, signal.SIGINT))
 
 SCRIPT_NAME = "peer-env"
 PROTOCOL = "peer-env/1"
@@ -56,25 +64,32 @@ DEFAULT_TTL = 300
 DEFAULT_CONNECT_TIMEOUT = 3
 DEFAULT_RUN_TIMEOUT = 900
 RUN_CAPABILITY = "run-lifecycle-v1"
+TEST_SELECTION_CAPABILITY = "test-selection-v1"
+STEP_ID_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
+MAX_TEST_JOBS = 16
 CACHE_VERSION = 2
 PUBLISH_TIMEOUT = 120
 PREPARE_TIMEOUT = 60
 CLEANUP_TIMEOUT = 60
 STOP_GRACE = 10
+PROBE_MARGIN = 10
 TRANSPORT_MARGIN = 30
 DIAGNOSTIC_LIMIT = 20 * 1024 * 1024
 DIAGNOSTIC_RUNS = 20
 LOCAL_DEADLINE = contextvars.ContextVar("peer_env_deadline", default=None)
+OUTPUT_LOCK = threading.RLock()
+STREAM_POLL = 0.2
 CONTROL_PERSIST = 120
 MAX_SOCKET_PATH = 103
 CONTROL_TEMP_SUFFIX = 17  # OpenSSH binds ControlPath as "<path>.<16 random chars>" first
 REF_NAMESPACE = "refs/peer-env/"
-WORKTREE_PREFIX = "worktrees/peer-env-"
+WORKTREE_DIR = "worktrees"
+WORKTREE_NAME = "peer-env-"
+WORKTREE_PREFIX = f"{WORKTREE_DIR}/{WORKTREE_NAME}"
 IDENTITY_MARKER = "PEER-ENV-IDENTITY "
 SLUG_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
 SLUG_RE = re.compile(SLUG_PATTERN)
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-WINDOWS_VIA_MESSAGE = "windows via wsl2 is not supported yet"
 PEER_KEYS = {
     "ssh_host",
     "platform",
@@ -82,7 +97,6 @@ PEER_KEYS = {
     "identity_file",
     "connect_timeout",
     "allow_unrestricted",
-    "via",
 }
 SECRET_PATTERNS = (
     ".env",
@@ -97,7 +111,7 @@ SECRET_PATTERNS = (
     "credentials*",
     "*.tfstate",
 )
-REMOTE_TOOLS = ("git", "chezmoi", "python3", "python", "pwsh")
+REMOTE_TOOLS = ("git", "chezmoi", "python3", "python", "py", "pwsh")
 PATH_PREPEND = ("/opt/homebrew/bin", "/usr/local/bin")
 SNAPSHOT_IDENTITY = {
     "GIT_AUTHOR_NAME": "peer-env",
@@ -107,6 +121,8 @@ SNAPSHOT_IDENTITY = {
     "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
     "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
 }
+PROBE_TIMEOUT_DETAIL = "timeout after"
+MACOS_PRIVACY_REFUSAL_RE = re.compile(r"operation not permitted", re.IGNORECASE)
 AUTH_FAILURE_RE = re.compile(r"Permission denied|publickey|Too many authentication failures")
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -114,6 +130,7 @@ EXIT_CONFIG = 2
 EXIT_UNREACHABLE = 3
 EXIT_BUSY = 75
 EXIT_TIMEOUT = 124
+EXIT_CANNOT_EXECUTE = 126
 
 
 class ConfigError(Exception):
@@ -148,7 +165,51 @@ def run_timeout(value: str | float) -> float:
     return seconds
 
 
+def step_id(value: str) -> str:
+    if not STEP_ID_RE.fullmatch(value):
+        raise ConfigError(f"invalid step id {value!r}")
+    return value
+
+
+def test_jobs(value: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,3}", value) or not 1 <= int(value) <= MAX_TEST_JOBS:
+        raise ConfigError(f"jobs must be an integer from 1 to {MAX_TEST_JOBS}")
+    return int(value)
+
+
+def parse_test_options(tokens: list[str]) -> list[str]:
+    require = False
+    jobs: int | None = None
+    steps: list[str] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--require-capabilities" and not require:
+            require = True
+            index += 1
+        elif token in ("--step", "--jobs") and index + 1 < len(tokens):
+            value = tokens[index + 1]
+            if token == "--step":
+                steps.append(step_id(value))
+            elif jobs is None:
+                jobs = test_jobs(value)
+            else:
+                raise ConfigError("--jobs given more than once")
+            index += 2
+        else:
+            raise ConfigError(f"unexpected test argument {token!r}")
+    options = ["--require-capabilities"] if require else []
+    for name in steps:
+        options += ["--step", name]
+    if jobs is not None:
+        options += ["--jobs", str(jobs)]
+    return options
+
+
 def private_directory(directory: Path) -> None:
+    if os.name == "nt":
+        windows.private_directory(directory)
+        return
     if directory.is_symlink():
         raise Refused(f"symlinked state directory: {directory}")
     if not directory.exists():
@@ -164,6 +225,8 @@ def private_directory(directory: Path) -> None:
 
 
 def capture(argv: list[str], *, timeout: float, input_text: str | None = None, **kwargs) -> subprocess.CompletedProcess[str]:
+    if os.name == "nt":
+        return windows.capture(argv, timeout=timeout, input_text=input_text, **kwargs)
     process = subprocess.Popen(argv, start_new_session=True, **kwargs)
     try:
         output, error = process.communicate(input_text, timeout=timeout)
@@ -266,7 +329,7 @@ def config_path(environ: dict[str, str] | os._Environ[str] = os.environ) -> Path
 def state_dir(environ: dict[str, str] | os._Environ[str] = os.environ) -> Path:
     base = environ.get("XDG_STATE_HOME") if os.name != "nt" else None
     root = Path(base) if base else home_dir(environ) / ".local" / "state"
-    return root.resolve() / "dotfiles" / "peer-env"
+    return (root if os.name == "nt" else root.resolve()) / "dotfiles" / "peer-env"
 
 
 def cache_path(environ: dict[str, str] | os._Environ[str] = os.environ) -> Path:
@@ -274,7 +337,7 @@ def cache_path(environ: dict[str, str] | os._Environ[str] = os.environ) -> Path:
 
 
 def expand_user_path(value: str, environ: dict[str, str] | os._Environ[str]) -> str:
-    if value == "~" or value.startswith("~/"):
+    if value == "~" or value.startswith("~/") or (os.name == "nt" and value.startswith("~\\")):
         return str(home_dir(environ)) + value[1:]
     return value
 
@@ -322,8 +385,6 @@ def load_config(environ: dict[str, str] | os._Environ[str] = os.environ) -> Conf
         platform = _require_string(raw.get("platform"), f"{label}.platform")
         if platform not in PLATFORMS:
             raise ConfigError(f"{label}.platform must be one of {', '.join(PLATFORMS)}")
-        if platform == "windows" or raw.get("via") is not None:
-            raise ConfigError(f"{label}: {WINDOWS_VIA_MESSAGE}")
         ssh_host = raw.get("ssh_host", name)
         ssh_host = _require_string(ssh_host, f"{label}.ssh_host")
         if any(ch.isspace() for ch in ssh_host) or ssh_host.startswith("-"):
@@ -346,6 +407,8 @@ def load_config(environ: dict[str, str] | os._Environ[str] = os.environ) -> Conf
         allow_unrestricted = raw.get("allow_unrestricted", False)
         if not isinstance(allow_unrestricted, bool):
             raise ConfigError(f"{label}.allow_unrestricted must be true or false")
+        if allow_unrestricted and platform == "windows":
+            raise ConfigError(f"{label}.allow_unrestricted is not available for a windows peer")
         peers[name] = Peer(
             name=name,
             ssh_host=ssh_host,
@@ -430,6 +493,8 @@ def ssh_options(
     ]
     if peer.identity_file:
         options += ["-o", "IdentitiesOnly=yes", "-i", expand_user_path(peer.identity_file, environ)]
+    if os.name == "nt" or peer.platform == "windows":
+        return [*options, "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no"]
     path = control_path()
     if path is not None:
         options += [
@@ -462,7 +527,7 @@ def ssh_argv(
     connect_timeout: int | None = None,
 ) -> list[str]:
     return [
-        "ssh",
+        windows.ssh_executable(environ) if os.name == "nt" else "ssh",
         "-T",
         *ssh_options(peer, environ, connect_timeout=connect_timeout),
         "--",
@@ -474,6 +539,11 @@ def ssh_argv(
 def push_url(peer: Peer) -> str:
     repo = peer.repo[2:] if peer.repo.startswith("~/") else peer.repo
     return f"{peer.ssh_host}:{repo}"
+
+
+def captured_text(value: str | bytes | None) -> str:
+    """Decode TimeoutExpired output, which is bytes or None even in text mode."""
+    return value.decode("utf-8", "replace") if isinstance(value, bytes) else value or ""
 
 
 def ssh_capture(
@@ -495,8 +565,9 @@ def ssh_capture(
             text=True,
             timeout=timeout,
         )
-    except subprocess.TimeoutExpired:
-        return None, True
+    except subprocess.TimeoutExpired as error:
+        partial = (captured_text(error.stdout), captured_text(error.stderr))
+        return subprocess.CompletedProcess(argv, EXIT_TIMEOUT, *partial), True
     return result, False
 
 
@@ -506,17 +577,34 @@ def ssh_stream(
     environ: dict[str, str] | os._Environ[str],
     *,
     timeout: float,
+    output=None,
+    cancel: threading.Event | None = None,
 ) -> int:
     argv = ssh_argv(peer, request, environ)
     sys.stdout.flush()
     sys.stderr.flush()
-    process = subprocess.Popen(argv, env=dict(environ), stdin=subprocess.DEVNULL, start_new_session=True)
+    if os.name == "nt":
+        try:
+            return capture(argv, env=dict(environ), stdin=subprocess.DEVNULL, timeout=timeout).returncode
+        except subprocess.TimeoutExpired:
+            emit(f"timed out after {int(timeout)}s on {peer.name}")
+            return EXIT_TIMEOUT
+    streams = {} if output is None else {"stdout": output, "stderr": subprocess.STDOUT}
+    process = subprocess.Popen(argv, env=dict(environ), stdin=subprocess.DEVNULL, start_new_session=True, **streams)
+    deadline = time.monotonic() + timeout
     try:
-        return process.wait(timeout=timeout)
+        while True:
+            try:
+                return process.wait(timeout=max(0.0, min(STREAM_POLL, deadline - time.monotonic())))
+            except subprocess.TimeoutExpired:
+                if time.monotonic() >= deadline:
+                    raise
+                if cancel is not None and cancel.is_set():
+                    raise KeyboardInterrupt from None
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
         process.wait()
-        print(f"{SCRIPT_NAME}: timed out after {int(timeout)}s on {peer.name}", file=sys.stderr)
+        emit(f"timed out after {int(timeout)}s on {peer.name}")
         return EXIT_TIMEOUT
     except BaseException:
         try:
@@ -536,6 +624,8 @@ def platform_from_identity(uname: str, kernel: str) -> str:
         return "macos"
     if uname == "Linux":
         return "wsl2" if "microsoft" in kernel.lower() else "linux"
+    if uname == "Windows":
+        return "windows"
     return "unknown"
 
 
@@ -569,9 +659,13 @@ def classify(
             elapsed=round(elapsed, 3),
         )
 
+    stderr_first = next((line for line in result.stderr.splitlines() if line.strip()), "") if result else ""
     if timed_out or result is None:
-        return make("unreachable", f"timeout after {connect_timeout}s")
-    stderr_first = next((line for line in result.stderr.splitlines() if line.strip()), "")
+        detail = (f"{PROBE_TIMEOUT_DETAIL} {round(elapsed, 3):.1f}s, outside ssh's {connect_timeout}s connect limit "
+                  "(name lookup, proxy, authentication, or the remote command)")
+        if stderr_first:
+            detail += f"; ssh printed: {stderr_first}"
+        return make("unreachable", detail)
     if result.returncode == 255:
         if AUTH_FAILURE_RE.search(result.stderr):
             return make(
@@ -581,6 +675,13 @@ def classify(
         return make("unreachable", stderr_first or "ssh exit 255")
     identity = parse_identity(result.stdout)
     if identity is None:
+        if result.returncode == EXIT_CANNOT_EXECUTE:
+            detail = ("peer could not run assets/peer-env serve "
+                      f"(exit {EXIT_CANNOT_EXECUTE}): {stderr_first or 'no error output'}")
+            if peer.platform == "macos" and MACOS_PRIVACY_REFUSAL_RE.search(result.stderr):
+                detail += ("; macOS probably blocked sshd from the checkout folder: turn on Remote Login's "
+                           "'Allow full disk access for remote users' on the peer")
+            return make("serve-missing", detail)
         if result.returncode != 0:
             detail = stderr_first or f"remote exit {result.returncode}"
         else:
@@ -598,12 +699,17 @@ def classify(
             identity=identity,
         )
     tools = identity.get("tools") or {}
-    if not tools.get("git") or not (tools.get("python3") or tools.get("python")):
-        missing = [tool for tool in ("git", "python3") if not tools.get(tool)]
+    needed = {"git": tools.get("git"), "python3": tools.get("python3") or tools.get("python") or tools.get("py")}
+    if peer.platform == "windows":
+        needed["pwsh"] = tools.get("pwsh")
+    missing = [tool for tool, present in needed.items() if not present]
+    if missing:
         return make("tools-missing", f"peer lacks {', '.join(missing)}", identity=identity)
     restricted = bool(identity.get("restricted"))
     found = " ".join(tool for tool in REMOTE_TOOLS if tools.get(tool))
     detail = f"{identity.get('uname', '?')} {identity.get('kernel', '?')}; {found}"
+    if identity.get("link_following") is False:
+        detail += "; links not followed"
     if not restricted:
         detail += "; unrestricted key"
     return make("reachable", detail, restricted=restricted, identity=identity)
@@ -620,7 +726,7 @@ def probe_peer(
         peer,
         [PROTOCOL, "identity"],
         environ,
-        timeout=timeout + 10,
+        timeout=timeout + PROBE_MARGIN,
         connect_timeout=timeout,
     )
     return classify(peer, result, timed_out, time.monotonic() - started, timeout)
@@ -633,9 +739,28 @@ def probe_all(
 ) -> dict[str, ProbeResult]:
     if not peers:
         return {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(peers)) as pool:
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(peers))
+    try:
         futures = {pool.submit(probe_peer, peer, environ, connect_timeout): peer for peer in peers}
-        results = {futures[future].name: future.result() for future in futures}
+        if os.name == "nt":
+            results = {}
+            pending = set(futures)
+            while pending:
+                done, pending = concurrent.futures.wait(
+                    pending, timeout=0.05, return_when=concurrent.futures.FIRST_COMPLETED
+                )
+                for future in done:
+                    results[futures[future].name] = future.result()
+        else:
+            results = {futures[future].name: future.result() for future in futures}
+    except BaseException:
+        if os.name == "nt":
+            windows.CANCEL.set()
+        raise
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+        if os.name == "nt":
+            windows.CANCEL.clear()
     return {name: results[name] for name in sorted(results)}
 
 
@@ -646,8 +771,12 @@ def load_cache(
 ) -> tuple[dict[str, ProbeResult], float, dict] | None:
     path = cache_path(environ)
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        payload = json.loads(windows.read_private(path) if os.name == "nt" else path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+    except OSError:
+        if os.name == "nt":
+            raise
         return None
     if not isinstance(payload, dict) or payload.get("cache_version") != CACHE_VERSION:
         return None
@@ -656,13 +785,14 @@ def load_cache(
     if payload.get("config_fingerprint") != config.fingerprint:
         return None
     checked_at = payload.get("checked_at")
-    if not isinstance(checked_at, (int, float)) or time.time() - checked_at >= ttl:
+    if (not isinstance(checked_at, (int, float)) or isinstance(checked_at, bool)
+            or not math.isfinite(checked_at) or not 0 <= time.time() - checked_at < ttl):
         return None
     try:
         results = {
             name: ProbeResult.from_json(entry) for name, entry in payload.get("peers", {}).items()
         }
-    except TypeError:
+    except (TypeError, AttributeError):
         return None
     return results, float(checked_at), payload.get("agent", {})
 
@@ -685,11 +815,22 @@ def save_cache(
         "peers": {name: result.to_json() for name, result in results.items()},
         "agent": agent or {},
     }
+    if os.name == "nt":
+        windows.atomic_write(path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+        return
     handle = tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8")
     with handle:
         json.dump(payload, handle, indent=2, sort_keys=True)
         handle.write("\n")
     os.replace(handle.name, path)
+
+
+def attribute_to_agent(result: ProbeResult) -> ProbeResult:
+    """Name an agent that cannot sign as the cause of a failure it can explain."""
+    if result.status != "auth-failed" and not (
+            result.status == "unreachable" and result.detail.startswith(PROBE_TIMEOUT_DETAIL)):
+        return result
+    return replace(result, status="auth-failed", detail=f"local agent could not sign; {result.detail}")
 
 
 def resolve_probe(
@@ -703,7 +844,8 @@ def resolve_probe(
     agent: dict | None = None,
 ) -> tuple[dict[str, ProbeResult], bool, float]:
     wanted = {peer.name for peer in peers}
-    if not fresh:
+    cannot_sign = (agent or {}).get("reason") == "cannot-sign"
+    if not fresh and not cannot_sign:
         cached = load_cache(config, environ, ttl)
         if cached is not None and wanted <= set(cached[0]):
             if agent and agent.get("healthy") and agent.get("generation") and (
@@ -719,6 +861,8 @@ def resolve_probe(
     all_remote = remote_peers(config)
     checked_at = time.time()
     results = probe_all(all_remote, environ, connect_timeout)
+    if cannot_sign:
+        results = {name: attribute_to_agent(result) for name, result in results.items()}
     save_cache(config, results, environ, checked_at, agent)
     return {name: results[name] for name in sorted(wanted)}, False, checked_at
 
@@ -760,8 +904,9 @@ def git(
     deadline = LOCAL_DEADLINE.get()
     if deadline is not None:
         timeout = min(timeout, max(0.001, deadline - time.monotonic()))
+    executable = windows.git_executable(env if env is not None else os.environ) if os.name == "nt" else "git"
     result = capture(
-        ["git", "-C", str(root), *args],
+        [executable, "-C", str(root), *args],
         env=env,
         stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
         input_text=stdin_text,
@@ -806,7 +951,9 @@ def snapshot_tree(root: Path, environ: dict[str, str] | os._Environ[str], *, tra
                 "refusing to ship untracked files that look like secrets:\n  "
                 f"{listing}\nignore them, remove them, or pass --tracked-only"
             )
-    with tempfile.TemporaryDirectory(prefix="peer-env-index-") as temp:
+    temporary = (windows.private_tempdir(state_dir(environ)) if os.name == "nt"
+                 else tempfile.TemporaryDirectory(prefix="peer-env-index-"))
+    with temporary as temp:
         env = dict(base_env)
         env["GIT_INDEX_FILE"] = str(Path(temp) / "index")
         env.update(SNAPSHOT_IDENTITY)
@@ -845,7 +992,16 @@ def publish(
     environ: dict[str, str] | os._Environ[str],
 ) -> None:
     env = dict(environ)
-    env["GIT_SSH_COMMAND"] = shlex.join(["ssh", *ssh_options(peer, environ)])
+    ssh = windows.ssh_executable(environ) if os.name == "nt" else "ssh"
+    options = ssh_options(peer, environ)
+    if os.name == "nt":
+        ssh = ssh.replace("\\", "/")
+        env["MSYS_NO_PATHCONV"] = "1"
+        env["MSYS2_ARG_CONV_EXCL"] = "*"
+        options = [item.replace("\\", "/") if index and options[index - 1] == "-i" else item
+                   for index, item in enumerate(options)]
+    env["GIT_SSH_COMMAND"] = shlex.join([ssh, *options])
+    env["GIT_SSH_VARIANT"] = "ssh"
     env["GIT_TERMINAL_PROMPT"] = "0"
     receive_pack = f"{remote_helper(peer)} serve {PROTOCOL} receive-pack"
     result = git(
@@ -890,7 +1046,23 @@ def remote_request(
 
 
 def emit(message: str) -> None:
-    print(f"{SCRIPT_NAME}: {message}", file=sys.stderr, flush=True)
+    with OUTPUT_LOCK:
+        sys.stderr.write(f"{SCRIPT_NAME}: {message}\n")
+        sys.stderr.flush()
+
+
+def failure(error: Exception) -> tuple[int, str] | None:
+    if isinstance(error, (ConfigError, *WINDOWS_REFUSALS)):
+        return EXIT_CONFIG, str(error)
+    if isinstance(error, OSError):
+        return EXIT_FAILED, str(error)
+    if isinstance(error, PeerUnavailable):
+        return EXIT_UNREACHABLE, str(error)
+    if isinstance(error, PeerBusy):
+        return EXIT_BUSY, str(error)
+    if isinstance(error, subprocess.TimeoutExpired):
+        return EXIT_TIMEOUT, "setup or transport deadline exceeded"
+    return None
 
 
 def agent_preflight(args: argparse.Namespace, environ) -> tuple[dict[str, str], dict]:
@@ -912,7 +1084,7 @@ def agent_preflight(args: argparse.Namespace, environ) -> tuple[dict[str, str], 
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True, timeout=16)
         payload = json.loads(result.stdout)
-        return {key: payload[key] for key in ("socket", "healthy", "repaired", "generation", "skipped", "detail")
+        return {key: payload[key] for key in ("socket", "healthy", "repaired", "generation", "skipped", "detail", "reason")
                 if key in payload}
 
     try:
@@ -985,11 +1157,19 @@ def cmd_probe(args: argparse.Namespace, environ: dict[str, str] | os._Environ[st
     return EXIT_OK if usable else EXIT_UNREACHABLE
 
 
+def peer_mode(requested: str | None) -> str:
+    if requested == "concurrent" and os.name == "nt":
+        raise ConfigError("--concurrent is not supported from a native Windows client")
+    return requested or ("sequential" if os.name == "nt" else "concurrent")
+
+
 def _run_on_peers(
     args: argparse.Namespace,
     environ: dict[str, str] | os._Environ[str],
     build_request: Callable[[argparse.Namespace], list[str]],
+    needs: tuple[str, ...] = (),
 ) -> int:
+    mode = peer_mode(args.mode)
     config = load_config(environ)
     environ, agent = agent_preflight(args, environ)
     peers = select_peers(config, args.peer)
@@ -1017,6 +1197,14 @@ def _run_on_peers(
             emit(f'report "not verified on {peer.platform}: peer unreachable (unrestricted key)"')
             emit(f"only the owner sets allow_unrestricted in {config.path}")
             continue
+        advertised = (result.identity or {}).get("capabilities") or []
+        lacking = [name for name in needs if name not in advertised]
+        if lacking:
+            missing = ", ".join(lacking)
+            emit(f"{peer.name} protocol-mismatch: peer lacks {missing}; "
+                 "its checkout must pull main first (rerun with --fresh after it does)")
+            emit(f'report "not verified on {peer.platform}: peer lacks {missing}"')
+            continue
         targets.append(peer)
     if not targets:
         return EXIT_UNREACHABLE
@@ -1028,35 +1216,83 @@ def _run_on_peers(
     finally:
         LOCAL_DEADLINE.reset(token)
     command = build_request(args)
-    exit_code = EXIT_OK
-    for peer in targets:
-        emit(f"{peer.name}: publishing {sha[:12]} as {REF_NAMESPACE}{slug}")
+    run = PeerRun(root, sha, slug, command, args, environ)
+    if mode == "concurrent" and len(targets) > 1:
+        codes = run.concurrently(targets)
+    else:
+        codes = [run.attempt(peer) for peer in targets]
+    return next((code for code in codes if code != EXIT_OK), EXIT_OK)
+
+
+@dataclass
+class PeerRun:
+    root: Path
+    sha: str
+    slug: str
+    command: list[str]
+    args: argparse.Namespace
+    environ: dict[str, str]
+
+    def on(self, peer: Peer, output=None, cancel: threading.Event | None = None) -> int:
+        emit(f"{peer.name}: publishing {self.sha[:12]} as {REF_NAMESPACE}{self.slug}")
         code = EXIT_FAILED
         owned = False
         try:
-            publish(peer, root, sha, slug, environ)
-            request = [PROTOCOL, "run", slug, sha, str(args.timeout),
-                       "keep" if args.keep_worktree else "cleanup", *command]
-            emit(f"{peer.name}: running {' '.join(command)} in {WORKTREE_PREFIX}{slug}")
-            code = ssh_stream(peer, request, environ,
-                              timeout=PREPARE_TIMEOUT + args.timeout + STOP_GRACE + CLEANUP_TIMEOUT + TRANSPORT_MARGIN)
+            publish(peer, self.root, self.sha, self.slug, self.environ)
+            request = [PROTOCOL, "run", self.slug, self.sha, str(self.args.timeout),
+                       "keep" if self.args.keep_worktree else "cleanup", *self.command]
+            emit(f"{peer.name}: running {' '.join(self.command)} in {WORKTREE_PREFIX}{self.slug}")
+            code = ssh_stream(peer, request, self.environ,
+                              timeout=PREPARE_TIMEOUT + self.args.timeout + STOP_GRACE + CLEANUP_TIMEOUT + TRANSPORT_MARGIN,
+                              output=output, cancel=cancel)
             owned = code not in (255, EXIT_TIMEOUT, EXIT_BUSY, EXIT_CONFIG, EXIT_FAILED)
         finally:
-            if not owned and not args.keep_worktree:
+            if not owned and not self.args.keep_worktree:
                 try:
-                    remote_request(peer, [PROTOCOL, "remove", slug, sha], environ,
+                    remote_request(peer, [PROTOCOL, "remove", self.slug, self.sha], self.environ,
                                    timeout=CLEANUP_TIMEOUT, action="cleanup")
-                except (ConfigError, PeerUnavailable, PeerBusy) as error:
-                    emit(f"{peer.name}: cleanup incomplete for {slug}: {error}")
+                except (ConfigError, PeerUnavailable, PeerBusy, OSError) as error:
+                    emit(f"{peer.name}: cleanup incomplete for {self.slug}: {error}")
                     if code == EXIT_OK:
                         code = EXIT_FAILED
-        if code != EXIT_OK:
-            emit(f"{peer.name}: exit {code}")
-            if exit_code == EXIT_OK:
-                exit_code = code
-        else:
-            emit(f"{peer.name}: ok")
-    return exit_code
+        return code
+
+    def attempt(self, peer: Peer, output=None, cancel: threading.Event | None = None) -> int:
+        code = outcome = None
+        try:
+            code = self.on(peer, output, cancel)
+        except Exception as error:
+            outcome = failure(error)
+            if outcome is None:
+                raise
+            code = outcome[0]
+        finally:
+            with OUTPUT_LOCK:
+                if output is not None:
+                    output.seek(0)
+                    sys.stdout.flush()
+                    sys.stdout.buffer.write(f"== {peer.name} ==\n".encode())
+                    shutil.copyfileobj(output, sys.stdout.buffer)
+                    sys.stdout.flush()
+                if outcome is not None:
+                    emit(outcome[1])
+                if code is not None:
+                    emit(f"{peer.name}: exit {code}" if code != EXIT_OK else f"{peer.name}: ok")
+        return code
+
+    def buffered(self, peer: Peer, cancel: threading.Event) -> int:
+        with tempfile.TemporaryFile() as output:
+            return self.attempt(peer, output, cancel)
+
+    def concurrently(self, targets: list[Peer]) -> list[int]:
+        cancel = threading.Event()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as pool:
+            try:
+                futures = [pool.submit(self.buffered, peer, cancel) for peer in targets]
+                return [future.result() for future in futures]
+            except BaseException:
+                cancel.set()
+                raise
 
 
 def cmd_audit(args: argparse.Namespace, environ: dict[str, str] | os._Environ[str]) -> int:
@@ -1069,13 +1305,13 @@ def cmd_test(args: argparse.Namespace, environ: dict[str, str] | os._Environ[str
     if args.suite not in SUITES:
         raise ConfigError(f"suite must be one of {', '.join(SUITES)}")
 
-    def build(a: argparse.Namespace) -> list[str]:
-        request = ["test", a.suite]
-        if a.require_capabilities:
-            request.append("--require-capabilities")
-        return request
-
-    return _run_on_peers(args, environ, build)
+    options: list[str] = ["--require-capabilities"] if args.require_capabilities else []
+    for name in args.step or []:
+        options += ["--step", name]
+    if args.jobs is not None:
+        options += ["--jobs", str(args.jobs)]
+    needs = (TEST_SELECTION_CAPABILITY,) if args.step or args.jobs is not None else ()
+    return _run_on_peers(args, environ, lambda a: ["test", a.suite, *options], needs)
 
 
 def cmd_clean(args: argparse.Namespace, environ: dict[str, str] | os._Environ[str]) -> int:
@@ -1097,7 +1333,10 @@ def cmd_clean(args: argparse.Namespace, environ: dict[str, str] | os._Environ[st
             emit(str(error))
             exit_code = EXIT_FAILED
     try:
-        cache_path(environ).unlink()
+        if os.name == "nt":
+            windows.unlink_private(cache_path(environ))
+        else:
+            cache_path(environ).unlink()
     except FileNotFoundError:
         pass
     return exit_code
@@ -1165,6 +1404,8 @@ def wsl_interop_socket() -> str | None:
 
 
 def scrubbed_environment(environ: dict[str, str] | os._Environ[str], platform: str) -> dict[str, str]:
+    if os.name == "nt":
+        return windows.serve_environment(environ)
     home = environ.get("HOME") or str(Path.home())
     env = {
         "PATH": serve_path(environ, home),
@@ -1188,25 +1429,62 @@ class BusyError(Exception):
     """Another request holds the slug lock; exit 75."""
 
 
+def open_regular(path: Path) -> int:
+    if os.name == "nt":
+        return windows.open_regular(path)
+    return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+
+class StreamScan:
+    def __init__(self, diagnostics: Diagnostics | None, scan_errors: bool) -> None:
+        self.diagnostics = diagnostics
+        self.scan_errors = scan_errors
+        self.saw_error = False
+        self.prefix = ""
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def feed(self, data: bytes) -> None:
+        if self.diagnostics:
+            self.diagnostics.write(data)
+        text = self.decoder.decode(data)
+        if self.scan_errors:
+            for fragment in text.splitlines(keepends=True):
+                self.prefix = (self.prefix + fragment)[:6]
+                if self.prefix == "ERROR:":
+                    self.saw_error = True
+                if fragment.endswith(("\n", "\r")):
+                    self.prefix = ""
+        sys.stdout.write(text)
+        sys.stdout.flush()
+
+    def close(self) -> None:
+        tail = self.decoder.decode(b"", final=True)
+        if tail:
+            sys.stdout.write(tail)
+            sys.stdout.flush()
+
+
 class Diagnostics:
     def __init__(self, state: Path, slug: str, sha: str, keep: bool) -> None:
         private_directory(state / "runs")
         self.directory = state / "runs" / slug
         self.directory.mkdir(mode=0o700)
         self.remaining = DIAGNOSTIC_LIMIT
-        self.manifest = {"run": slug, "sha": sha, "keep": keep, "completed": False,
+        self.manifest = {"run": slug, "sha": sha, "keep": keep, "completed": False, "prepared": False,
                          "started": time.time(), "truncated": False}
         self.output = self.open_file("output.log")
         self.save()
 
     def open_file(self, name: str):
-        descriptor = os.open(self.directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        return os.fdopen(descriptor, "wb")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        return os.fdopen(os.open(self.directory / name, flags, 0o600), "wb")
 
     def save(self) -> None:
         temporary = self.directory / "result.tmp"
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        if os.name == "nt" and windows.is_reparse(temporary):
+            raise Refused(f"linked diagnostic state: {temporary}")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(temporary, flags, 0o600), "w", encoding="utf-8", newline="\n") as handle:
             json.dump(self.manifest, handle, sort_keys=True)
             handle.write("\n")
         os.replace(temporary, self.directory / "result.json")
@@ -1230,7 +1508,7 @@ class Diagnostics:
                 break
             if entry.is_symlink() or not entry.is_file():
                 continue
-            descriptor = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            descriptor = open_regular(entry)
             with os.fdopen(descriptor, "rb") as handle:
                 if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
                     continue
@@ -1276,7 +1554,10 @@ class Serve:
         self.environ = environ
         self.restricted = restricted
         self.state = state_dir(environ)
-        uname, kernel = kernel_identity(serve_path(environ, environ.get("HOME") or str(Path.home())))
+        if os.name == "nt":
+            uname, kernel = windows.kernel_identity()
+        else:
+            uname, kernel = kernel_identity(serve_path(environ, environ.get("HOME") or str(Path.home())))
         self.uname = uname
         self.kernel = kernel
         self.platform = platform_from_identity(uname, kernel)
@@ -1284,9 +1565,13 @@ class Serve:
         self.deadline: float | None = None
         self.diagnostics: Diagnostics | None = None
         self.children_stopped = True
+        self.spawning = False
+        self.deferred_signal: int | None = None
 
     def log(self, verb: str, args: list[str], code: int, started: float) -> None:
         try:
+            if os.name == "nt":
+                private_directory(self.state)
             self.state.mkdir(parents=True, exist_ok=True)
             with (self.state / "serve.log").open("a", encoding="utf-8") as handle:
                 handle.write(
@@ -1307,16 +1592,58 @@ class Serve:
         except OSError:
             pass
 
+    def worktree_parent(self) -> Path:
+        link = self.root / WORKTREE_DIR
+        if os.name == "nt" and windows.is_reparse(link):
+            raise Refused(f"worktree parent is a link: {link}")
+        if not link.is_symlink():
+            if link.exists() and not link.is_dir():
+                raise Refused(f"worktree parent is not a directory: {link}")
+            return link
+        target = Path(os.path.realpath(link))
+        try:
+            info = target.lstat()
+        except FileNotFoundError:
+            raise Refused(f"dangling worktree parent symlink: {link}") from None
+        if not stat.S_ISDIR(info.st_mode):
+            raise Refused(f"worktree parent symlink does not name a directory: {link}")
+        if info.st_uid != os.getuid():
+            raise Refused(f"worktree parent symlink target is not owned by this user: {target}")
+        for item in (target, *target.parents):
+            info = item.lstat()
+            shared = info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX
+            if info.st_uid not in (0, os.getuid()) or shared:
+                raise Refused(f"unsafe worktree parent ownership or mode: {item}")
+        if target == self.root or self.root in target.parents or target in self.root.parents:
+            raise Refused(f"worktree parent symlink escapes to the checkout or its ancestors: {target}")
+        common = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()).resolve()
+        if target == common or common in target.parents:
+            raise Refused(f"worktree parent symlink points into git metadata: {target}")
+        state = self.state.resolve()
+        if target == state or state in target.parents:
+            raise Refused(f"worktree parent symlink points into helper state: {target}")
+        for path in self.worktree_records():
+            registered = Path(path)
+            if registered == target or registered in target.parents:
+                raise Refused(f"worktree parent symlink points into registered worktree {registered}")
+        return target
+
     def worktree(self, slug: str) -> Path:
-        worktree = self.root / f"{WORKTREE_PREFIX}{validate_slug(slug)}"
-        if worktree.is_symlink() or worktree.parent.is_symlink():
+        worktree = self.worktree_parent() / f"{WORKTREE_NAME}{validate_slug(slug)}"
+        if worktree.is_symlink() or (os.name == "nt" and windows.is_reparse(worktree)):
             raise Refused(f"symlinked worktree path: {worktree}")
+        if worktree.exists() and os.path.normcase(os.path.realpath(worktree)) != os.path.normcase(worktree):
+            raise Refused(f"worktree path escapes its parent: {worktree}")
         return worktree
+
+    def slug_records(self, slug: str) -> dict[str, dict[str, str]]:
+        name = f"{WORKTREE_NAME}{validate_slug(slug)}"
+        return {path: record for path, record in self.worktree_records().items() if Path(path).name == name}
 
     def git(self, *args: str, check: bool = True, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         timeout = PREPARE_TIMEOUT if self.deadline is None else max(0.001, self.deadline - time.monotonic())
         result = capture(
-            ["git", "-C", str(cwd or self.root), *args],
+            [*self.git_command(), "-C", str(cwd or self.root), *args],
             env=self.env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -1328,10 +1655,20 @@ class Serve:
             raise Refused(f"git {' '.join(args)} failed: {result.stderr.strip()}")
         return result
 
+    def git_command(self) -> list[str]:
+        if os.name == "nt":
+            return [windows.git_executable(self.env), "-c", "core.longpaths=true"]
+        return ["git"]
+
     def lock(self, slug: str):
+        private_directory(self.state)
+        if os.name == "nt":
+            try:
+                return windows.lock_file(self.state / f"lock-{validate_slug(slug)}")
+            except BlockingIOError:
+                raise BusyError(f"{WORKTREE_PREFIX}{slug} is busy with another request") from None
         import fcntl
 
-        private_directory(self.state)
         descriptor = os.open(self.state / f"lock-{validate_slug(slug)}", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         handle = os.fdopen(descriptor, "a+", encoding="utf-8")
         try:
@@ -1349,7 +1686,7 @@ class Serve:
         tools = {tool: shutil.which(tool, path=self.env["PATH"]) is not None for tool in REMOTE_TOOLS}
         payload = {
             "protocol": PROTOCOL,
-            "capabilities": [RUN_CAPABILITY],
+            "capabilities": [RUN_CAPABILITY, TEST_SELECTION_CAPABILITY],
             "uname": self.uname,
             "kernel": self.kernel,
             "platform": self.platform,
@@ -1357,13 +1694,15 @@ class Serve:
             "tools": tools,
             "repo": str(self.root),
         }
+        if os.name == "nt":
+            payload["link_following"] = not windows.redirection_guard()
         print(IDENTITY_MARKER + json.dumps(payload, sort_keys=True), flush=True)
         return EXIT_OK
 
     def receive_pack(self, args: list[str]) -> int:
         with tempfile.TemporaryDirectory(prefix="peer-env-hooks-") as hooks:
             hook = Path(hooks) / "pre-receive"
-            hook.write_text(
+            hook.write_bytes((
                 "#!/bin/sh\n"
                 "rc=0\n"
                 "while read -r old new ref; do\n"
@@ -1380,12 +1719,11 @@ class Serve:
                 "    exit 1\n"
                 "  fi\n"
                 "done\n"
-                "exit 0\n",
-                encoding="utf-8",
-            )
+                "exit 0\n"
+            ).encode("utf-8"))
             hook.chmod(0o755)
             result = subprocess.run(
-                ["git", "-c", f"core.hooksPath={hooks}", "receive-pack", str(self.root)],
+                [*self.git_command(), "-c", f"core.hooksPath={hooks}", "receive-pack", str(self.root)],
                 env=self.env,
                 check=False,
             )
@@ -1401,20 +1739,24 @@ class Serve:
         return EXIT_OK
 
     def published_sha(self, slug: str) -> str | None:
-        ref = self.git("rev-parse", "--verify", "--quiet", f"{REF_NAMESPACE}{slug}", check=False)
+        name = f"{REF_NAMESPACE}{slug}"
+        if self.git("symbolic-ref", "--quiet", name, check=False).returncode == 0:
+            raise Refused(f"symbolic ref in the helper namespace: {name}")
+        ref = self.git("rev-parse", "--verify", "--quiet", name, check=False)
         return ref.stdout.strip() if ref.returncode == 0 else None
 
-    def prepare_unlocked(self, slug: str, sha: str) -> None:
+    def prepare_unlocked(self, slug: str, sha: str) -> Path:
         if self.published_sha(slug) != sha:
             raise Refused(f"{sha} is not {REF_NAMESPACE}{slug}; publish it first")
         worktree = self.worktree(slug)
+        self.owned_worktree(slug)
         if worktree.exists():
-            self.owned_worktree(slug)
             self.git("checkout", "--quiet", "--detach", "--force", sha, cwd=worktree)
             self.git("clean", "-fdq", cwd=worktree)
         else:
             worktree.parent.mkdir(exist_ok=True)
             self.git("worktree", "add", "--quiet", "--detach", str(worktree), sha)
+        return worktree
 
     def worktree_records(self) -> dict[str, dict[str, str]]:
         records: dict[str, dict[str, str]] = {}
@@ -1426,12 +1768,16 @@ class Serve:
                 record = {}
             else:
                 key, _, value = field.partition(" ")
-                record[key] = value
+                record[key] = str(Path(value)) if os.name == "nt" and key == "worktree" else value
         return records
 
     def owned_worktree(self, slug: str, sha: str | None = None) -> dict[str, str] | None:
         worktree = self.worktree(slug)
-        record = self.worktree_records().get(str(worktree))
+        records = self.slug_records(slug)
+        stray = sorted(path for path in records if path != str(worktree))
+        if stray:
+            raise Refused(f"worktree parent changed: {', '.join(stray)} is outside {worktree.parent}")
+        record = records.get(str(worktree))
         if record is None:
             if worktree.exists():
                 raise Refused(f"unregistered worktree: {worktree}")
@@ -1470,21 +1816,26 @@ class Serve:
             def cancelled(signum, frame):
                 for sig in previous:
                     signal.signal(sig, signal.SIG_IGN)
+                if self.spawning:
+                    self.deferred_signal = signum
+                    return
                 raise RunCancelled(signum)
 
-            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            for sig in CANCEL_SIGNALS:
                 previous[sig] = signal.signal(sig, cancelled)
+            worktree: Path | None = None
             try:
                 self.deadline = time.monotonic() + PREPARE_TIMEOUT
-                self.prepare_unlocked(slug, sha)
+                worktree = self.prepare_unlocked(slug, sha)
+                self.diagnostics.manifest["prepared"] = True
                 self.deadline = time.monotonic() + seconds
-                commands, scan_errors = self.exec_commands(slug, args[4:])
+                commands, scan_errors = self.exec_commands(worktree, args[4:])
                 code = EXIT_OK
                 for command in commands:
                     if time.monotonic() >= self.deadline:
                         code = EXIT_TIMEOUT
                         break
-                    result = self.run_streamed(command, self.worktree(slug), scan_errors)
+                    result = self.run_streamed(command, worktree, scan_errors)
                     if code == EXIT_OK:
                         code = result
                     if result == EXIT_TIMEOUT:
@@ -1494,7 +1845,7 @@ class Serve:
                 code = error.code
             except subprocess.TimeoutExpired:
                 code = EXIT_TIMEOUT
-            except Refused as error:
+            except (Refused, *WINDOWS_REFUSALS) as error:
                 emit(f"run refused: {error}")
                 code = EXIT_CONFIG
             except (OSError, BrokenPipeError) as error:
@@ -1507,21 +1858,23 @@ class Serve:
                 if not self.children_stopped:
                     self.diagnostics.manifest["children_unverified"] = True
                 try:
-                    try:
-                        self.diagnostics.archive(self.worktree(slug), self.deadline)
-                    except (OSError, Refused) as error:
-                        emit(f"diagnostic archival failed: {error}")
-                        self.diagnostics.manifest["archive_error"] = str(error)
-                        if code == EXIT_OK:
-                            code = EXIT_FAILED
+                    if worktree is not None:
+                        try:
+                            if self.worktree(slug) != worktree:
+                                raise Refused(f"worktree parent changed during the run: {worktree}")
+                            self.diagnostics.archive(worktree, self.deadline)
+                        except (OSError, Refused) as error:
+                            emit(f"diagnostic archival failed: {error}")
+                            self.diagnostics.manifest["archive_error"] = str(error)
+                            if code == EXIT_OK:
+                                code = EXIT_FAILED
                     if not self.children_stopped:
                         raise Refused("child shutdown is unverified; retaining worktree and ref")
                     if keep:
                         cleanup = "retained"
-                        emit(f"retained {self.worktree(slug)} and {REF_NAMESPACE}{slug}")
+                        emit(f"retained {worktree or WORKTREE_PREFIX + slug} and {REF_NAMESPACE}{slug}")
                     else:
-                        self.remove_unlocked(slug, sha)
-                        cleanup = "removed"
+                        cleanup = self.remove_unlocked(slug, sha)
                 except (Refused, OSError, subprocess.TimeoutExpired) as error:
                     cleanup = f"incomplete: {error}"
                     emit(f"cleanup {cleanup}")
@@ -1536,6 +1889,7 @@ class Serve:
                 finally:
                     self.deadline = None
                     self.diagnostics = None
+                    self.deferred_signal = None
                     for sig, handler in previous.items():
                         signal.signal(sig, handler)
         return code
@@ -1547,7 +1901,7 @@ class Serve:
         worktree = self.worktree(slug)
         if not (worktree / ".git").exists():
             raise Refused(f"{WORKTREE_PREFIX}{slug} is not prepared")
-        commands, scan_errors = self.exec_commands(slug, args[1:])
+        commands, scan_errors = self.exec_commands(worktree, args[1:])
         with self.lock(slug):
             self.deadline = time.monotonic() + DEFAULT_RUN_TIMEOUT
             try:
@@ -1562,8 +1916,7 @@ class Serve:
             finally:
                 self.deadline = None
 
-    def exec_commands(self, slug: str, args: list[str]) -> tuple[list[list[str]], bool]:
-        worktree = self.worktree(slug)
+    def exec_commands(self, worktree: Path, args: list[str]) -> tuple[list[list[str]], bool]:
         kind, rest = args[0], args[1:]
         if kind == "audit":
             if not rest:
@@ -1577,37 +1930,68 @@ class Serve:
                 if not (worktree / value).exists():
                     raise Refused(f"{value} does not exist in the snapshot")
                 paths.append(value)
-            commands = [["./assets/cz-audit.sh", "check", path] for path in paths]
+            commands = [self.entrypoint("cz-audit", "check", path) for path in paths]
             scan_errors = True
         elif kind == "test":
             if not rest or rest[0] not in SUITES:
                 raise Refused(f"test needs a suite: {', '.join(SUITES)}")
-            extra = rest[1:]
-            if extra not in ([], ["--require-capabilities"]):
-                raise Refused("test accepts only --require-capabilities")
-            commands = [["./assets/run-tests.sh", rest[0], *extra]]
+            try:
+                extra = parse_test_options(rest[1:])
+            except ConfigError as error:
+                raise Refused(f"test accepts only --require-capabilities, --step ID and --jobs N: {error}")
+            commands = [self.entrypoint("run-tests", rest[0], *extra)]
             scan_errors = False
         else:
             raise Refused(f"unknown exec kind {kind!r}")
         return commands, scan_errors
 
+    def entrypoint(self, name: str, *args: str) -> list[str]:
+        if os.name != "nt":
+            return [f"./assets/{name}.sh", *args]
+        pwsh = shutil.which("pwsh", path=self.env["PATH"])
+        if pwsh is None:
+            raise Refused("pwsh is not on the serve PATH")
+        return [pwsh, "-NoProfile", "-NonInteractive", "-File", f".\\assets\\{name}.ps1", *args]
+
     def run_streamed(self, command: list[str], cwd: Path, scan_errors: bool) -> int:
-        process = subprocess.Popen(
-            command,
-            cwd=cwd,
-            env=self.env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+        scan = StreamScan(self.diagnostics, scan_errors)
+        if os.name == "nt":
+            self.children_stopped = False
+
+            def stopped() -> None:
+                self.children_stopped = True
+
+            code, timed_out = windows.stream_command(
+                command, cwd=cwd, env=self.env, deadline=self.deadline or time.monotonic(), sink=scan.feed, stopped=stopped
+            )
+            scan.close()
+            if timed_out:
+                emit("peer execution deadline exceeded")
+                return EXIT_TIMEOUT
+            return EXIT_FAILED if code == 0 and scan.saw_error else code
+        self.spawning = True
+        try:
+            process = subprocess.Popen(
+                command,
+                cwd=cwd,
+                env=self.env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except BaseException:
+            self.spawning = False
+            if self.deferred_signal is not None:
+                raise RunCancelled(self.deferred_signal)
+            raise
         self.children_stopped = False
-        saw_error = False
         timed_out = False
-        prefix = ""
-        decoder = codecs.getincrementaldecoder("utf-8")("replace")
         forced_kill = False
         try:
+            self.spawning = False
+            if self.deferred_signal is not None:
+                raise RunCancelled(self.deferred_signal)
             assert process.stdout is not None
             with selectors.DefaultSelector() as selector:
                 selector.register(process.stdout, selectors.EVENT_READ)
@@ -1621,26 +2005,12 @@ class Serve:
                         if not data:
                             selector.unregister(key.fileobj)
                             break
-                        if self.diagnostics:
-                            self.diagnostics.write(data)
-                        text = decoder.decode(data)
-                        if scan_errors:
-                            for fragment in text.splitlines(keepends=True):
-                                prefix = (prefix + fragment)[:6]
-                                if prefix == "ERROR:":
-                                    saw_error = True
-                                if fragment.endswith(("\n", "\r")):
-                                    prefix = ""
-                        sys.stdout.write(text)
-                        sys.stdout.flush()
-            tail = decoder.decode(b"", final=True)
-            if tail:
-                sys.stdout.write(tail)
-                sys.stdout.flush()
+                        scan.feed(data)
+            scan.close()
             if timed_out:
                 return EXIT_TIMEOUT
             code = process.wait(timeout=max(0.001, (self.deadline or time.monotonic()) - time.monotonic()))
-            return EXIT_FAILED if code == 0 and saw_error else code
+            return EXIT_FAILED if code == 0 and scan.saw_error else code
         finally:
             process.stdout.close()
             for sig, grace in ((signal.SIGTERM, STOP_GRACE), (signal.SIGKILL, 1)):
@@ -1684,15 +2054,18 @@ class Serve:
         result = directory / "result.json"
         if any(parent.is_symlink() for parent in (directory, *directory.parents)):
             raise Refused("unsafe diagnostic state during cleanup")
+        if os.name == "nt" and windows.is_reparse(directory):
+            raise Refused("unsafe diagnostic state during cleanup")
         try:
-            descriptor = os.open(result, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            descriptor = open_regular(result)
         except FileNotFoundError:
             if directory.exists():
                 raise Refused("missing lifecycle result; child shutdown is unverified")
             return
         with os.fdopen(descriptor, "r") as handle:
             info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > 16384:
+            foreign = os.name != "nt" and info.st_uid != os.getuid()
+            if not stat.S_ISREG(info.st_mode) or foreign or info.st_size > 16384:
                 raise Refused("unsafe lifecycle result during cleanup")
             try:
                 manifest = json.load(handle)
@@ -1701,19 +2074,37 @@ class Serve:
         if not isinstance(manifest, dict) or manifest.get("completed") is not True or manifest.get("children_unverified"):
             raise Refused("child shutdown is unverified; retaining worktree and ref for operator inspection")
 
-    def remove_unlocked(self, slug: str, sha: str | None) -> None:
+    def remove_unlocked(self, slug: str, sha: str | None) -> str:
         actual = self.published_sha(slug)
         if actual is not None and actual != sha:
             raise Refused(f"ref ownership mismatch: {REF_NAMESPACE}{slug}")
+        try:
+            worktree = self.worktree(slug)
+        except Refused as error:
+            return self.remove_ref_only(slug, actual, error)
         record = self.owned_worktree(slug, sha)
         if record is not None:
             if sha is None:
-                raise Refused(f"no ownership ref for {self.worktree(slug)}")
-            self.git("worktree", "remove", "--force", str(self.worktree(slug)))
+                raise Refused(f"no ownership ref for {worktree}")
+            if Path(record["worktree"]).is_symlink():
+                raise Refused(f"symlinked worktree path: {record['worktree']}")
+            self.git("worktree", "remove", "--force", record["worktree"])
         if actual is not None:
-            self.git("update-ref", "-d", f"{REF_NAMESPACE}{slug}", sha)
-        if str(self.worktree(slug)) in self.worktree_records() or self.worktree(slug).exists() or self.published_sha(slug):
+            self.git("update-ref", "--no-deref", "-d", f"{REF_NAMESPACE}{slug}", actual)
+        if self.slug_records(slug) or os.path.lexists(worktree) or self.published_sha(slug):
             raise Refused(f"cleanup verification failed: {slug}")
+        return "removed"
+
+    def remove_ref_only(self, slug: str, actual: str | None, error: Refused) -> str:
+        if self.slug_records(slug) or os.path.lexists(self.root / f"{WORKTREE_PREFIX}{slug}"):
+            raise Refused(f"{error}; retaining {REF_NAMESPACE}{slug}")
+        if actual is None:
+            return "no worktree or ref to remove"
+        self.git("update-ref", "--no-deref", "-d", f"{REF_NAMESPACE}{slug}", actual)
+        if self.published_sha(slug):
+            raise Refused(f"cleanup verification failed: {slug}")
+        emit(f"removed {REF_NAMESPACE}{slug}; no worktree was created ({error})")
+        return "ref removed; no worktree was created"
 
     def clean(self, args: list[str]) -> int:
         if args:
@@ -1723,10 +2114,21 @@ class Serve:
         try:
             refs = self.git("for-each-ref", "--format=%(refname)", REF_NAMESPACE)
             slugs = {validate_slug(ref[len(REF_NAMESPACE):]) for ref in refs.stdout.splitlines()}
-            for path in self.worktree_records():
+            try:
+                parent = self.worktree_parent()
+            except Refused as error:
+                emit(f"worktree layout refused: {error}")
+                parent = None
+                code = EXIT_FAILED
+            for path, record in self.worktree_records().items():
                 candidate = Path(path)
-                if candidate.parent == self.root / "worktrees" and candidate.name.startswith("peer-env-"):
-                    slugs.add(validate_slug(candidate.name[len("peer-env-"):]))
+                if not candidate.name.startswith(WORKTREE_NAME):
+                    continue
+                slug = candidate.name[len(WORKTREE_NAME):]
+                if candidate.parent == parent:
+                    slugs.add(validate_slug(slug))
+                elif SLUG_RE.fullmatch(slug) and "detached" in record:
+                    slugs.add(slug)
             for slug in sorted(slugs):
                 try:
                     with self.lock(slug):
@@ -1786,7 +2188,7 @@ def serve_main(argv_rest: list[str], environ: dict[str, str] | os._Environ[str])
         if handler is None:
             raise Refused(f"unknown verb {verb!r}")
         code = handler(args)
-    except Refused as error:
+    except (Refused, *WINDOWS_REFUSALS) as error:
         print(f"{SCRIPT_NAME} serve: refused: {error}", file=sys.stderr)
         code = EXIT_CONFIG
     except BusyError as error:
@@ -1807,6 +2209,15 @@ def serve_main(argv_rest: list[str], environ: dict[str, str] | os._Environ[str])
 # CLI
 
 
+def cli_type(convert: Callable[[str], object]) -> Callable[[str], object]:
+    def parse(value: str) -> object:
+        try:
+            return convert(value)
+        except ConfigError as error:
+            raise argparse.ArgumentTypeError(str(error)) from error
+    return parse
+
+
 def add_probe_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--fresh", action="store_true", help="ignore the probe cache")
     parser.add_argument("--ttl", type=int, default=DEFAULT_TTL, help="probe cache lifetime in seconds")
@@ -1815,11 +2226,17 @@ def add_probe_flags(parser: argparse.ArgumentParser) -> None:
 
 def add_run_flags(parser: argparse.ArgumentParser) -> None:
     add_probe_flags(parser)
-    parser.add_argument("--timeout", type=run_timeout, default=DEFAULT_RUN_TIMEOUT, help="execution budget in seconds (default: 900)")
+    parser.add_argument("--timeout", type=cli_type(run_timeout), default=DEFAULT_RUN_TIMEOUT, help="execution budget in seconds (default: 900)")
     retention = parser.add_mutually_exclusive_group()
     retention.add_argument("--rm", action="store_true", help="compatibility alias for default cleanup")
     retention.add_argument("--keep-worktree", action="store_true", help="retain the worktree and ref for debugging")
     parser.add_argument("--tracked-only", action="store_true", help="snapshot tracked files only")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--concurrent", dest="mode", action="store_const", const="concurrent",
+                      help="run all peers at once and print each peer's output whole when it finishes "
+                           "(default except on a native Windows client)")
+    mode.add_argument("--sequential", dest="mode", action="store_const", const="sequential",
+                      help="run peers one after another with live output (default on a native Windows client)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1845,6 +2262,10 @@ def build_parser() -> argparse.ArgumentParser:
     test.add_argument("peer", help="'all' (what agents use) or one peer label")
     test.add_argument("suite", nargs="?", default="fast", help="suite name (default fast)")
     test.add_argument("--require-capabilities", action="store_true")
+    test.add_argument("--step", action="append", type=cli_type(step_id), metavar="ID",
+                      help="run only this registry step; may be repeated; the run is partial")
+    test.add_argument("--jobs", type=cli_type(test_jobs), metavar="N",
+                      help=f"forward --jobs N (1-{MAX_TEST_JOBS}) to the peer's runner")
     add_run_flags(test)
     test.set_defaults(func=cmd_test)
 
@@ -1868,25 +2289,28 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     environ = os.environ
     if argv and argv[0] == "serve":
+        if os.name == "nt":
+            try:
+                elevated = windows.elevated()
+            except OSError as error:
+                emit(f"serve: refused: cannot read the session token: {error}")
+                return EXIT_CONFIG
+            if elevated:
+                emit("serve: refused: elevated session; use assets/peer_env_windows_launcher.py as the forced command")
+                return EXIT_CONFIG
         return serve_main(argv[1:], environ)
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
         return args.func(args, environ)
-    except ConfigError as error:
-        emit(str(error))
-        return EXIT_CONFIG
-    except PeerUnavailable as error:
-        emit(str(error))
-        return EXIT_UNREACHABLE
-    except PeerBusy as error:
-        emit(str(error))
-        return EXIT_BUSY
     except KeyboardInterrupt:
         return 130
-    except subprocess.TimeoutExpired:
-        emit("setup or transport deadline exceeded")
-        return EXIT_TIMEOUT
+    except Exception as error:
+        outcome = failure(error)
+        if outcome is None:
+            raise
+        emit(outcome[1])
+        return outcome[0]
 
 
 if __name__ == "__main__":

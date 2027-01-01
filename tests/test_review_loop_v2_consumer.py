@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tests.support.fixtures import isolated_environment
 
@@ -314,8 +315,36 @@ class ReviewLoopV2IntegrityTests(unittest.TestCase):
                 escaped.symlink_to(directory.parent, target_is_directory=True)
             except OSError as error:
                 self.skipTest(f"symlink creation unavailable: {error}")
-            with self.assertRaisesRegex(AssertionError, "symlink escapes"):
+            with self.assertRaises((AssertionError, OSError)) as rejection:
                 validate_prepared(str(directory))
+            if isinstance(rejection.exception, OSError):
+                self.assertEqual(getattr(rejection.exception, "winerror", None), 448)
+            else:
+                self.assertIn("symlink escapes", str(rejection.exception))
+
+    def test_prepared_input_os_refusal(self):
+        with tempfile.TemporaryDirectory(prefix="review-loop-v2-os-refusal-") as temporary:
+            directory = Path(temporary).resolve()
+            escaped = directory / "escape"
+            refusal = OSError("untrusted mount point")
+            refusal.winerror = 448
+            original_resolve = Path.resolve
+            original_is_symlink = Path.is_symlink
+
+            def resolve(file_path, *args, **kwargs):
+                if file_path == escaped:
+                    raise refusal
+                return original_resolve(file_path, *args, **kwargs)
+
+            def is_symlink(file_path):
+                return file_path == escaped or original_is_symlink(file_path)
+
+            with patch.object(Path, "resolve", resolve), \
+                    patch.object(Path, "is_symlink", is_symlink), \
+                    patch.object(os, "walk", return_value=[(str(directory), [], ["escape"])]):
+                with self.assertRaises(OSError) as rejection:
+                    validate_prepared(str(directory))
+            self.assertIs(rejection.exception, refusal)
 
 
 class ReviewLoopV2NativeConsumerTests(unittest.TestCase):

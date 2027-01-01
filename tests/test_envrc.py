@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import unittest
 
+from tests.support.fixtures import compatible_bash
+
 
 ROOT = Path(__file__).resolve().parents[1]
 ENVRC = ROOT / ".envrc"
-BASH = shutil.which("bash")
+BASH = compatible_bash(ENVRC, Path(tempfile.gettempdir()))
 
 
 class EnvrcHarness(unittest.TestCase):
@@ -39,12 +40,15 @@ class EnvrcHarness(unittest.TestCase):
         wsl_distro: str | None = None,
         port: str | None = None,
         cwd: Path | None = None,
+        checksum: int | None = None,
     ) -> str:
         env = {"PATH": os.environ["PATH"]}
         if wsl_distro is not None:
             env["WSL_DISTRO_NAME"] = wsl_distro
         if port is not None:
             env["BEADS_DOLT_SERVER_PORT"] = port
+        if checksum is not None:
+            env["ENVRC_TEST_CHECKSUM"] = str(checksum)
 
         result = subprocess.run(
             [
@@ -52,6 +56,12 @@ class EnvrcHarness(unittest.TestCase):
                 "-c",
                 """
                 PATH_add() { :; }
+                if [ -n "${ENVRC_TEST_CHECKSUM:-}" ]; then
+                  cksum() {
+                    cat >/dev/null
+                    printf '%s 0\n' "$ENVRC_TEST_CHECKSUM"
+                  }
+                fi
                 source "$1"
                 if [ "${BEADS_DOLT_SERVER_PORT+x}" = x ]; then
                   printf 'set:%s\n' "$BEADS_DOLT_SERVER_PORT"
@@ -79,15 +89,12 @@ class EnvrcPortTests(EnvrcHarness):
             with self.subTest(wsl_distro=wsl_distro):
                 self.assertEqual(self.source_envrc(wsl_distro=wsl_distro), "unset")
 
-    def test_wsl_generates_stable_high_port(self) -> None:
-        first = self.source_envrc(wsl_distro="Debian")
-        second = self.source_envrc(wsl_distro="Debian")
+    def test_wsl_does_not_export_port(self) -> None:
+        self.assertEqual(self.source_envrc(wsl_distro="Debian"), "unset")
 
-        self.assertTrue(first.startswith("set:"), first)
-        self.assertEqual(first, second)
-        port = int(first.removeprefix("set:"))
-        self.assertGreaterEqual(port, 20000)
-        self.assertLessEqual(port, 39999)
+        (self.workdir / ".beads").mkdir()
+        self.assertEqual(self.source_envrc(wsl_distro="Debian"), "unset")
+        self.assertEqual(self.source_envrc(wsl_distro="Debian"), "unset")
 
     def test_explicit_port_is_preserved(self) -> None:
         for wsl_distro in (None, "Debian"):
@@ -100,31 +107,66 @@ class EnvrcPortTests(EnvrcHarness):
 
 @unittest.skipUnless(BASH, "bash is required to evaluate .envrc")
 class EnvrcDoltPortPinTests(EnvrcHarness):
+    def pinned_port(self) -> int:
+        lines = [
+            line
+            for line in self.local_config.read_text(encoding="utf-8").splitlines()
+            if line.startswith("dolt.port:")
+        ]
+        self.assertEqual(len(lines), 1, lines)
+        return int(lines[0].removeprefix("dolt.port:").strip())
+
     def test_pin_is_written_when_beads_dir_exists(self) -> None:
         (self.workdir / ".beads").mkdir()
 
-        result = self.source_envrc(wsl_distro="Debian")
+        self.source_envrc(wsl_distro="Debian")
 
-        port = result.removeprefix("set:")
+        port = self.pinned_port()
         self.assertEqual(
             self.local_config.read_text(encoding="utf-8"),
             f"dolt.port: {port}\n",
         )
+        self.assertGreaterEqual(port, 20000)
+        self.assertLessEqual(port, 32767)
 
-    def test_existing_pin_wins_over_the_computed_port(self) -> None:
-        self.write_local_config('sync:\n  remote: "git+ssh://example"\ndolt.port: 31234\n')
+    def test_pin_checksum_boundaries(self) -> None:
+        (self.workdir / ".beads").mkdir()
 
-        self.assertEqual(self.source_envrc(wsl_distro="Debian"), "set:31234")
+        for checksum, expected in ((0, 20000), (12767, 32767), (12768, 20000), (19999, 27231)):
+            with self.subTest(checksum=checksum):
+                self.local_config.unlink(missing_ok=True)
+
+                self.source_envrc(wsl_distro="Debian", checksum=checksum)
+
+                self.assertEqual(self.pinned_port(), expected)
+
+    def test_pin_is_stable_for_a_checkout(self) -> None:
+        (self.workdir / ".beads").mkdir()
+        self.source_envrc(wsl_distro="Debian")
+        first = self.pinned_port()
+
+        self.local_config.unlink()
+        self.source_envrc(wsl_distro="Debian")
+
+        self.assertEqual(self.pinned_port(), first)
+
+    def test_existing_pin_is_kept(self) -> None:
+        for port in (31234, 36647):
+            with self.subTest(port=port):
+                original = f'sync:\n  remote: "git+ssh://example"\ndolt.port: {port}\n'
+                self.write_local_config(original)
+
+                self.assertEqual(self.source_envrc(wsl_distro="Debian"), "unset")
+                self.assertEqual(self.local_config.read_text(encoding="utf-8"), original)
 
     def test_pin_is_not_duplicated_on_repeated_evaluation(self) -> None:
         (self.workdir / ".beads").mkdir()
 
-        first = self.source_envrc(wsl_distro="Debian")
-        second = self.source_envrc(wsl_distro="Debian")
+        self.source_envrc(wsl_distro="Debian")
+        first = self.pinned_port()
+        self.source_envrc(wsl_distro="Debian")
 
-        self.assertEqual(first, second)
-        contents = self.local_config.read_text(encoding="utf-8")
-        self.assertEqual(contents.count("dolt.port:"), 1, contents)
+        self.assertEqual(self.pinned_port(), first)
 
     def test_existing_content_is_preserved(self) -> None:
         original = 'sync:\n  remote: "git+ssh://example"\n'
@@ -137,7 +179,7 @@ class EnvrcDoltPortPinTests(EnvrcHarness):
         self.assertEqual(contents.count("dolt.port:"), 1, contents)
 
     def test_no_pin_without_a_beads_dir(self) -> None:
-        self.assertTrue(self.source_envrc(wsl_distro="Debian").startswith("set:"))
+        self.assertEqual(self.source_envrc(wsl_distro="Debian"), "unset")
         self.assertFalse(self.local_config.exists())
 
     def test_non_wsl_never_writes_a_pin(self) -> None:
@@ -171,7 +213,12 @@ class EnvrcIntegrationTests(EnvrcHarness):
                 r"""
                 PATH_add() { printf '%s\n' "$1" > "$PATH_LOG"; }
                 source "$1"
-                printf '%s\n%s\n' "$DOTFILES_DEVCONTAINER_SYNC_ALL_CMD" "$BEADS_DOLT_CLI_DIR"
+                native_pwd=$PWD
+                if command -v cygpath >/dev/null 2>&1; then
+                  native_pwd=$(cygpath -w "$PWD")
+                fi
+                printf '%s\n' "$PWD" "$native_pwd" \
+                  "$DOTFILES_DEVCONTAINER_SYNC_ALL_CMD" "$BEADS_DOLT_CLI_DIR"
                 """,
                 "envrc-test",
                 str(ENVRC),
@@ -184,10 +231,12 @@ class EnvrcIntegrationTests(EnvrcHarness):
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(path_log.read_text(encoding="utf-8"), f"{self.workdir}/assets\n")
+        shell_pwd, native_pwd, *exported = result.stdout.splitlines()
+        self.assertTrue(os.path.samefile(native_pwd, self.workdir), native_pwd)
+        self.assertEqual(path_log.read_text(encoding="utf-8"), f"{shell_pwd}/assets\n")
         self.assertEqual(
-            result.stdout.splitlines(),
-            ["sync-devcontainer-all.sh", f"{self.workdir}/.beads/dolt"],
+            exported,
+            ["sync-devcontainer-all.sh", f"{shell_pwd}/.beads/dolt"],
         )
 
 

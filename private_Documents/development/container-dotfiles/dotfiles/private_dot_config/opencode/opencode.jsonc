@@ -210,8 +210,8 @@
 
   "plugin": [
     "@franlol/opencode-md-table-formatter@0.0.6",
-    "@tarquinen/opencode-dcp@3.2.0",
-    "@mohak34/opencode-notifier@0.7.0",
+    "@tarquinen/opencode-dcp@3.2.2",
+    "@mohak34/opencode-notifier@1.4.0",
     ["@plannotator/opencode@{env:PLANNOTATOR_PIN_VERSION}", {
       "workflow": "plan-agent",
       "runtime": "cli",
@@ -223,9 +223,9 @@
       ]
     }],
     "@gotgenes/opencode-agent-identity@3.1.1",
-    "cc-safety-net@2.5.2",
-    "envsitter-guard@0.0.4",
-    "opencode-claude-bridge@1.10.12",
+    "cc-safety-net@2.11.1",
+    "envsitter-guard@0.1.1",
+    "opencode-claude-bridge@1.11.5",
     "@slkiser/opencode-quota@4"
   ],
 

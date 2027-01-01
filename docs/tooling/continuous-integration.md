@@ -201,8 +201,11 @@ before installation. The `wsl2-pageant` tests need chezmoi to render their
 fixture. Every declared capability of the selected Linux steps is required;
 a missing tool fails rather than skipping its steps. When updating either
 runtime pin, update its digest from the same release's upstream checksum file
-(Node `SHASUMS256.txt`, chezmoi `checksums.txt`). `linux-all` installs no
-additional tools and requires only the capabilities named below:
+(Node `SHASUMS256.txt`, chezmoi `checksums.txt`); a chezmoi bump also moves the
+pins in `.github/workflows/platform-fast.yml`. `linux-fast` and `linux-all` set
+`GIT_DEPTH: "0"` because `opencode-v2-preparation` reads historical baseline
+commits that the project's default depth of 20 eventually drops. `linux-all`
+installs no additional tools and requires only the capabilities named below:
 
 ```sh
 ./assets/run-tests.sh fast \
@@ -215,6 +218,12 @@ additional tools and requires only the capabilities named below:
   --require-capability sh \
   --report-file ci-artifacts/linux-all.json
 ```
+
+Neither command passes `--jobs`. `linux-fast` therefore runs up to as many
+steps at once as Python's `os.cpu_count()` reports on the runner, capped at 4,
+and `linux-all` runs one step at a time; see `docs/tooling/test-runner.md`.
+To rule concurrency out while investigating a `linux-fast` failure, rerun the
+command locally with `--jobs 1`.
 
 `windows-all` is a manual job on GitLab's current Windows hosted-runner beta:
 
@@ -292,19 +301,26 @@ No CI cache is configured. `linux-fast` setup requires network access to
 nodejs.org and GitHub release assets (including download redirects); the tests
 themselves require no credentials, production Beads database, or live network.
 
-The fast lane has 33 registered steps. Further admissions
-require representative hosted timing within a provisional 75-second whole-job
-target and a combined namespace forecast of at most 320 compute minutes per
-month, including the separate Renovate runner. This reserves 80 of the shared
-400 minutes. Setup and retries count toward the budget; local container timing
-does not establish hosted performance. The hard job timeout remains 10 minutes.
+The fast lane has 47 registered steps. Across 18 hosted `linux-fast` jobs from
+2026-11-25 to 2026-12-27 the whole job, setup included, took 146 to 161 seconds
+(median about 152). Further admissions require representative hosted timing
+within a provisional 180-second whole-job target and a combined namespace
+forecast of at most 320 compute minutes per month, including the separate
+Renovate runner. This reserves 80 of the shared 400 minutes. Setup and retries
+count toward the budget; local container timing does not establish hosted
+performance. The hard job timeout remains 10 minutes.
 
 ## GitHub mirror matrix (advisory)
 
 `.github/workflows/platform-fast.yml` runs `./assets/run-tests.sh fast
 --require-capabilities` (the PowerShell entrypoint on Windows) on
 `ubuntu-latest`, `macos-latest`, and `windows-latest`, and uploads each
-platform's `--report-file` JSON as an artifact for seven days. It exists to
+platform's `--report-file` JSON as an artifact for seven days. No lane passes
+`--jobs`, so each runs `fast` at the runner's default job count. On
+`windows-latest` that is the only automated run of concurrent steps on native
+Windows. A local native Windows checkout verified them once, on 2026-12-06 at
+`c145e240`: three `fast` runs at one job and three at four had the same step
+results and the same 861 case outcomes. The workflow exists to
 answer a question GitLab Free cannot: what the `fast` suite does on hosted
 macOS and Windows. The answer feeds the decision on whether to make GitHub the
 canonical forge; it is not a merge gate.
@@ -323,21 +339,26 @@ mirror can never supply the feature-branch and `ci/<main>/<sha>` evidence the
 GitHub contract needs (see [GitHub Actions opt-in](#github-actions-opt-in)).
 `tests/test_github_workflows.py` asserts the policy file stays absent.
 
-Why Windows is `continue-on-error`: the initial rollout had known Windows
-`fast` failures, so an advisory Windows job preserved the macOS and Linux
-signal. The hosted Windows lane now has verified zero-failure runs (see
-[Why `windows-all` stays advisory](#why-windows-all-stays-advisory)); removing
-`continue-on-error` remains a separate decision under `dots-4jy.10.21`.
-Linux and macOS do fail the workflow; a red run there is the data this matrix
-collects. Runtimes are pinned to the GitLab lane (Python 3.13,
+All three runners fail the workflow; a red run is the data this matrix
+collects, and it still gates nothing. Windows has no `continue-on-error`:
+while it had one, every run stayed green and Windows failures went unnoticed
+for weeks. Runtimes are pinned to the GitLab lane (Python 3.13,
 Node 24.21.0) so a difference is a platform difference. Actions are pinned by
 major tag; Renovate's `enabledManagers` allowlist excludes `github-actions`,
 so those pins only move by hand.
 
 Linux and macOS install chezmoi 2.69.3 from the upstream release with a pinned
 SHA-256 for each runner architecture, verify it before installation, and add
-`~/.local/bin` to `GITHUB_PATH`. This supplies the required chezmoi capability
-for template-rendering tests, including `wsl2-pageant`.
+`~/.local/bin` to `GITHUB_PATH`. Windows downloads `chezmoi-windows-amd64.exe`
+from the same release, verifies its pinned SHA-256 with `Get-FileHash`, and
+adds a directory under `RUNNER_TEMP` to `GITHUB_PATH`. This supplies the
+required chezmoi capability for template-rendering tests, including
+`wsl2-pageant` and `opencode-v2-isolation-render`. A chezmoi version bump
+updates both version pins and all four checksums in `platform-fast.yml`.
+
+Checkout uses `fetch-depth: 0` because `opencode-v2-preparation` reads its
+baseline commits with `git show`; a depth-1 clone fails with
+`Git query failed: show`.
 
 Reading results:
 
@@ -355,8 +376,8 @@ Beads (`dots-4jy.10.21` tracks the spike).
 ## Main-push guard
 
 `configs/gitlab-pipeline-guard.json` opts this repository into the managed
-`pre-push` hook. The standard-library helper queries the public GitLab API for
-project `44618209` and requires an exact successful `linux-fast` job.
+`pre-push` hook. The Python helper queries the GitLab API for project `44618209`
+and requires an exact successful `linux-fast` job.
 
 - A linear `main` tip checks the pushed tip SHA.
 - A normal no-ff merge whose first parent is the advertised remote `main` checks
@@ -376,16 +397,58 @@ The check fails closed when the pipeline is absent, pending, failed, or
 unreachable. A non-successful main-tip job reports the required SHA and points
 to explicit `prepare-main-ci` from main, followed by a separate retry of the
 original push. Failed jobs still require investigation; preparation does not
-turn failure into success. The helper uses no token because the project is
-public; making it private requires a separate authentication design rather than
-silently weakening the guard.
+turn failure into success.
+
+SSH authentication for Git fetch/push does not authenticate REST requests. For
+HTTPS policies, the checker prefers `glab` with credentials for the explicit
+policy hostname, including its port. It runs a bounded, token-free
+`glab auth status --hostname HOST --output json` probe once per check. A known
+credential source selects glab even if that probe's API request failed; an
+ambiguous result, timeout, credential-store failure, or conflicting API routing
+blocks rather than downgrading to anonymous access. The checker never extracts
+tokens, reads glab configuration files, or prints raw CLI diagnostics. API
+requests use absolute policy URLs, not the remote's default GitLab context.
+
+A missing glab binary or recognized missing host login uses anonymous urllib.
+Plaintext HTTP policies also use urllib without sending stored glab credentials.
+Structured results report the transport and fallback reason; PASS/error messages
+identify the transport. glab 1.124.0 is
+the inspected output-contract baseline, not a version pin: additive metadata is
+accepted, while incompatible output fails closed. Tests do not require glab,
+and this guard does not install it on native Windows or other platforms.
 
 The same checker exposes a machine-readable exact-SHA mode to the shared
 pipeline runtime used by `agent-wt-merge` and `guarded-main-sync`. Its outcomes
-are `success`, `retryable`, `terminal`, `error`, and `bypass`. Only a missing or
-active required job is retryable. The pre-push arguments and stdin protocol do
-not authorize publication or polling; the guard performs one evidence check
-per selected SHA.
+are `success`, `retryable`, `terminal`, `error`, and `bypass`. Missing/active
+required jobs and HTTP 429, 502, and 503 are retryable; authentication failures,
+malformed responses, and other request errors block. Status and retry headers
+are read before parsing the body, including HTML rate-limit responses. Known
+pipeline URLs remain available when a later jobs request fails.
+
+Valid `Retry-After` seconds or HTTP dates produce an earliest-retry UTC instant
+and duration, such as `Retry no earlier than 2026-11-01 14:30:00 UTC (in 27m 30s)`.
+This is the server's retry floor, not a promise of passing CI. Missing, invalid,
+or past values supply no usable server retry time. Pre-push checks once per
+selected SHA and blocks promptly: it does not sleep, publish a CI ref, initiate
+login, or bypass the gate.
+
+Explicit `guarded-main-sync`, `prepare-ci`, and `prepare-main-ci` polling waits
+at least the greater of the poll interval and the server retry delay, reporting
+both when applicable. The initial check counts toward the 60-check cap.
+`--poll-timeout` is one monotonic CI-phase budget covering login/API checks,
+waits, and CI-ref publication; publication does not reset it. No further check
+starts at/after the deadline. If the next legal retry cannot fit, polling stops
+early with a budget-exhausted message rather than waiting out the whole budget.
+`timeout_seconds` remains the per-request limit, shortened by the remaining
+budget. This is not a whole-script watchdog: prior fetch/rebase and subsequent
+cleanup/finalization are outside it, Git publication is not forcibly terminated,
+and OS/network timeouts are not hard real-time guarantees.
+
+CI failure or budget exhaustion retains existing guarded-sync recovery state,
+the recorded stash, and any published owned CI ref; it does not push main/tags
+or finalize recovery. The non-diverged exit-20 path creates no recovery state.
+An empty recovery directory alone does not establish state loss; the historical
+empty-directory incident has not been reproduced or explained.
 
 For a deliberate temporary bypass, create the fixed override in the Git common
 directory. It applies to all linked worktrees and remains active until removed:
@@ -585,7 +648,7 @@ Beads-Kanban is a worked example, never a hardcoded repository or matrix contrac
 | --- | --- | --- | --- |
 | Linux | automatic fast; manual all | `./assets/run-tests.sh fast` / `all` | GitLab Debian hosted runner; advisory `platform-fast` on the GitHub mirror |
 | WSL2 | represented by Linux, not native | `./assets/run-tests.sh all` | no hosted WSL2 runner; Linux does not prove `op.exe` versus `op` selection. Local native evidence: `./assets/peer-env test all <suite>` from macOS while the WSL2 peer is reachable (`docs/tooling/peer-environments.md`) |
-| Native Windows | manual all | `pwsh -NoProfile -File ./assets/run-tests.ps1 all` | current Windows hosted-runner beta or equivalent self-hosted tag; advisory `fast` via `platform-fast` on the GitHub mirror |
+| Native Windows | manual all | `pwsh -NoProfile -File ./assets/run-tests.ps1 all` | current Windows hosted-runner beta or equivalent self-hosted tag; advisory `fast` via `platform-fast` on the GitHub mirror. Local native evidence: `./assets/peer-env test all <suite>` from macOS or WSL2 while a Windows peer is reachable; that run is inside an sshd session and does not verify link-following (`docs/tooling/peer-environments.md`, "Windows serving"). Live `audit` and `fast` from WSL2 passed on 2026-12-06; from macOS not yet run |
 | macOS | local only; advisory `fast` on the GitHub mirror | `./assets/run-tests.sh all` | hosted macOS is not available on the GitLab Free plan; `platform-fast` runs `fast` on GitHub-hosted macOS after each landing. From WSL2, `./assets/peer-env test all <suite>` runs it on the MacBook while it is reachable |
 | Devcontainer | manual, non-blocking when a tagged runner exists | `DEVCONTAINER_SMOKE=1 python3 assets/devcontainer-smoke.py --run` | requires a self-hosted `devcontainer-smoke` runner with the preloaded image; otherwise the registered live step skips locally |
 

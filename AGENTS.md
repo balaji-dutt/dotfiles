@@ -120,7 +120,7 @@ this repo.
   actor's assignment. Report the refusal and ask; never add `--force` on your
   own. `bd search` includes closed issues by default, so pass
   `--status open` when only open issues are wanted.
-- **Windows is a client, not a peer**: on native Windows `bd.exe` talks to the
+- **Windows is a Beads client, not a sync peer**: on native Windows `bd.exe` talks to the
   Dolt server WSL2 hosts, so both machines share one database and there is
   nothing to sync between them. `beads-sync.ps1 status|clean|pull|push|init` is
   refused there; delegate into WSL2 instead:
@@ -246,21 +246,35 @@ pwsh ./assets/cz-audit.ps1 check ansible/site.yml
 ### Cross-environment verification (required when a peer is reachable)
 
 The MacBook (macOS) and the WSL2 Debian distro each hold a checkout of this
-repo and can reach the other over SSH when it is awake. `./assets/peer-env`
-is the only unattended path between them. It probes with a 3-second connect
-timeout, caches the answer for five minutes, and runs only
-`./assets/cz-audit.sh check` and `./assets/run-tests.sh` inside a disposable
-worktree on the peer. Full contract: `docs/tooling/peer-environments.md`.
+repo and can reach the other over SSH when it is awake. A native Windows host
+can be a peer as well. `./assets/peer-env` is the only unattended path between
+them. It probes with a 3-second connect timeout, caches the answer for five
+minutes, and runs only the audit and test entrypoints
+(`./assets/cz-audit.sh check` and `./assets/run-tests.sh`, or the `.ps1` pair
+on a Windows peer) inside a disposable worktree on the peer. Full contract:
+`docs/tooling/peer-environments.md`.
 Invoke it as `./assets/peer-env` from the checkout root; absolute paths and
 `cd ... &&` prefixes fall outside the permission allow rules.
+
+On native Windows, use `py -3 ./assets/peer-env ...` (or a working Python 3.10+
+`python ./assets/peer-env ...`) from the checkout root. Follow the executable,
+quoted PowerShell commands emitted by `cz-audit.ps1`; they may require normal
+harness approval. The helper pins native Windows OpenSSH, not Git's MSYS SSH.
+Native destinations, identity selection, Pageant pipe selection, host-key
+trust, and the sshd and launcher setup that lets a Windows host serve are
+owner-managed prerequisites; do not inspect or rewrite private SSH setup to
+satisfy a probe. See `docs/tooling/peer-environments.md` for the Windows client
+and serving checklists.
 
 - Runs remove their owned detached worktree and namespace ref on success and
   failure, preserving private diagnostics separately. `--keep-worktree` is
   for explicit debugging; `--rm` remains a cleanup alias. Report incomplete
   cleanup; do not delete a retained worktree whose child shutdown is unverified.
-- Give the terminal tool at least `1500000` ms (25 minutes) for one peer with
-  the default 900-second execution budget. For `n` peers and execution budget
-  `T` seconds, allow at least `(180 + n * (T + 420)) * 1000` ms. If the harness
+- Give the terminal tool at least `1500000` ms (25 minutes) with the default
+  900-second execution budget; peers run concurrently, so this holds for any
+  number of them. For execution budget `T` seconds, allow at least
+  `(600 + T) * 1000` ms. With `--sequential`, or from a native Windows client,
+  allow `(180 + n * (T + 420)) * 1000` ms for `n` peers. If the harness
   cannot provide that budget, use its supported background mechanism or
   report the limitation before launching. A terminal's 120-second limit is
   not a peer execution timeout; do not rerun validation to compensate for it.
@@ -277,11 +291,26 @@ Invoke it as `./assets/peer-env` from the checkout root; absolute paths and
   `test all fast` runs once per task however many lines repeat it. `all`
   means every reachable other environment; do not name a peer. `fast` is the
   suite unless the test you changed is registered only in another suite.
+- After a full peer run fails, fix rounds may rerun only the failing or
+  changed steps with
+  `./assets/peer-env test all fast --step <id> [--step <id>]...`. Such a
+  run prints `partial=K/N` and is never the verification result: one full
+  `test all fast` (no `--step`) must exit 0 after the last edit, and the final
+  response reports that run's exit code. A peer skipped with
+  `peer lacks test-selection-v1` needs its checkout to pull `main`; report
+  the quoted statement and fall back to the full run.
 - Platform-sensitive paths are `.chezmoiscripts/**`, `.chezmoi*`, templated
   `dot_*`/`private_*` files with OS conditionals, `assets/**` shell or Python
   helpers, `bin/**`, `tests/**`, `configs/test-suites.json`, and
-  `configs/automation-test-inventory.json`. Markdown, `.ps1`-only changes,
-  `private_Library/**`, and `AppData/**` produce no line and need no run.
+  `configs/automation-test-inventory.json`. Markdown and `private_Library/**`
+  produce no line and need no run. `.ps1`, `.ps1.tmpl`, and `AppData/**`
+  changes produce lines only when a Windows peer is configured, because only
+  that peer verifies them; without one they need no run.
+- A Windows peer runs inside an sshd session, which cannot follow a link a
+  non-administrator created. Tests that depend on that skip there with a
+  stated reason, so a passing Windows run does not verify link-following
+  behaviour. Say so in the final response when the change touches symlink or
+  junction handling.
 - Treat every status other than `reachable` as final for this task.
   `unreachable`, `auth-failed`, `serve-missing`, `protocol-mismatch`,
   `tools-missing`, and `reachable (unrestricted)` all mean the platform is
@@ -290,9 +319,15 @@ Invoke it as `./assets/peer-env` from the checkout root; absolute paths and
   `ssh`, `scp`, or `rsync`. Copy the quoted `report "..."` statement from the
   INFO line verbatim into the final response.
 - Exit codes: 0 verified. 1 the audit or tests failed on the peer; fix the
-  change and rerun. 2 the client or peer refused (invalid path,
+  change and rerun. A local Windows process/OS or shutdown-verification failure
+  also exits 1; report it rather than retrying validation.
+  2 the client or peer refused (invalid path,
   secret-looking untracked file, config): rerun with `--tracked-only` or
   correct the path; never delete the listed files or edit the config.
+  On native Windows, unsafe private state or missing OpenSSH/Git prerequisites
+  also exit 2. Do not repair permissions or SSH setup; report
+  `not verified on other platforms: peer-env prerequisite refused` and leave
+  the prerequisite to the owner.
   3 nothing ran; report the statement. 75 another session holds the peer's
   per-run slug lock; run the command once more after your own earlier `peer-env`
   command has finished, and if it exits 75 again report
@@ -302,7 +337,7 @@ Invoke it as `./assets/peer-env` from the checkout root; absolute paths and
 - If no `INFO: peer-env:` line appeared for a platform-sensitive change and
   `./assets/peer-env probe` exits 2, report
   `not verified on other platforms: no peer configured`. A platform a test
-  declares but no peer provides (native Windows today) is reported as
+  declares but no configured peer provides is reported as
   `not verified on <platform>: no peer configured`.
 - Any other remote action (an `ansible-playbook` run, a `chezmoi apply`, a
   tool upgrade) happens only when the task asks for it, over the ordinary
@@ -311,7 +346,7 @@ Invoke it as `./assets/peer-env` from the checkout root; absolute paths and
 ### Final step (required)
 
 After the audit and `chezmoi doctor` steps succeed, you must follow **Commit message workflow (required)** and include a proposed commit message in
-your final response, together with, for each configured peer, either its `peer-env` exit code or the quoted `not verified on <platform>: ...` statement copied verbatim, or `not verified on other platforms: no peer configured` when no peer is configured (`<platform>` is the config token: `macos`, `wsl2`, `linux`). If the commit message proposal is missing, the task is incomplete. Do not conclude with ‘done’/‘complete’ until the commit message proposal is included.
+your final response, together with, for each configured peer, either its `peer-env` exit code or the quoted `not verified on <platform>: ...` statement copied verbatim, or `not verified on other platforms: no peer configured` when no peer is configured (`<platform>` is the config token: `macos`, `wsl2`, `linux`, `windows`). If the commit message proposal is missing, the task is incomplete. Do not conclude with ‘done’/‘complete’ until the commit message proposal is included.
 
 ## Commit message workflow (required)
 

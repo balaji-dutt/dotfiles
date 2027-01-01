@@ -5,8 +5,6 @@ import contextlib
 import csv
 import dataclasses
 import errno
-import importlib.machinery
-import importlib.util
 import io
 import json
 import os
@@ -19,6 +17,9 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+
+from tests.support.fixtures import load_script_module
+from tests.support.powershell import resolve_powershell_runtime
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -36,14 +37,7 @@ WINDOWS_COMMIT_STUBS = {
 
 
 def load_ai_wt():
-    loader = importlib.machinery.SourceFileLoader("ai_wt_under_test", str(SOURCE_WRAPPER))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    if spec is None:
-        raise RuntimeError("could not create ai-wt import spec")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[loader.name] = module
-    loader.exec_module(module)
-    return module
+    return load_script_module(SOURCE_WRAPPER, "ai_wt_under_test")
 
 
 ai_wt = load_ai_wt()
@@ -384,6 +378,16 @@ class OpenCodeProfileCommandTests(unittest.TestCase):
 
 
 class OpenCodeProfileEnvironmentTests(unittest.TestCase):
+    @contextlib.contextmanager
+    def pinned_home(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            pin = home / ".config/dotfiles/versions/plannotator"
+            pin.parent.mkdir(parents=True)
+            pin.write_text("0.27.22\n", encoding="utf-8")
+            with mock.patch.object(ai_wt.Path, "home", return_value=home):
+                yield home
+
     def test_host_and_devcontainer_defaults_and_overrides(self) -> None:
         defaults = {
             "DEFAULT_HOST_BUILD_PORTS": "host-build",
@@ -411,6 +415,7 @@ class OpenCodeProfileEnvironmentTests(unittest.TestCase):
             "PLANNOTATOR_PORTS_CUSTOM": "9004-9009",
         }
         with (
+            self.pinned_home(),
             mock.patch.object(ai_wt, "git_process_environment", return_value=inherited.copy()),
             mock.patch.dict(ai_wt.os.environ, inherited, clear=True),
         ):
@@ -429,6 +434,7 @@ class OpenCodeProfileEnvironmentTests(unittest.TestCase):
             "PLANNOTATOR_PORTS_BUILD": "8993-8998",
         }
         with (
+            self.pinned_home(),
             mock.patch.object(ai_wt, "git_process_environment", return_value=None),
             mock.patch.dict(ai_wt.os.environ, inherited, clear=True),
         ):
@@ -512,10 +518,9 @@ class OpenCodeProfileResumeTests(unittest.TestCase):
 
     def test_rebuilt_resume_uses_stored_profile(self) -> None:
         config = make_config(opencode_command=None, opencode_profile="build")
-        with mock.patch.object(
-            ai_wt,
-            "command_path",
-            side_effect=lambda name: f"/usr/bin/{name}",
+        with (
+            mock.patch.object(ai_wt, "IS_WINDOWS", False),
+            mock.patch.object(ai_wt, "command_path", side_effect=lambda name: f"/usr/bin/{name}"),
         ):
             command, _ = ai_wt.build_resume_tool_command(
                 config,
@@ -1151,6 +1156,7 @@ class WindowsLauncherTests(unittest.TestCase):
                 "        'git_status_stderr': git_status.stderr,\n"
                 "        'plannotator_port': os.environ.get('PLANNOTATOR_PORT'),\n"
                 "        'plannotator_pool': os.environ.get('OPENCODE_PLANNOTATOR_POOL'),\n"
+                "        'plannotator_pin': os.environ.get('PLANNOTATOR_PIN_VERSION'),\n"
                 "        'system_prompt_path': os.environ.get('ANTHROPIC_SYSTEM_PROMPT_PATH'),\n"
                 "        'disable_claude_prompt': os.environ.get('OPENCODE_DISABLE_CLAUDE_CODE_PROMPT'),\n"
                 "        'disable_claude_skills': os.environ.get('OPENCODE_DISABLE_CLAUDE_CODE_SKILLS'),\n"
@@ -1176,7 +1182,14 @@ class WindowsLauncherTests(unittest.TestCase):
             self.run_git(repo, "add", "README.md", long_relative_path.as_posix())
             self.run_git(repo, "commit", "-m", "Initial")
 
+            home = root / "home"
+            pin = home / ".config/dotfiles/versions/plannotator"
+            pin.parent.mkdir(parents=True)
+            pin.write_text("0.27.22\n", encoding="utf-8")
+
             env = os.environ.copy()
+            env["HOME"] = str(home)
+            env["USERPROFILE"] = str(home)
             env["PATH"] = self.isolated_path()
             env["AI_WT_PROMPT_BACKEND"] = "plain"
             env["AI_WT_TEST_OUTPUT"] = str(output)
@@ -1223,6 +1236,7 @@ class WindowsLauncherTests(unittest.TestCase):
             self.assertEqual(launched["git_status_stdout"], "")
             self.assertEqual(launched["plannotator_port"], "8993-8998")
             self.assertEqual(launched["plannotator_pool"], "build")
+            self.assertEqual(launched["plannotator_pin"], "0.27.22")
             self.assertEqual(launched["system_prompt_path"].lower(), "nul")
             self.assertEqual(launched["disable_claude_prompt"], "1")
             self.assertEqual(launched["disable_claude_skills"], "1")
@@ -1259,7 +1273,7 @@ class WindowsCommitWrapperTests(unittest.TestCase):
 
     def test_powershell_wrappers_preserve_multiline_args_and_scope_environment(self) -> None:
         git = shutil.which("git")
-        pwsh = shutil.which("pwsh")
+        pwsh = resolve_powershell_runtime(interop="forbid")
         if not git or not pwsh:
             self.skipTest("git and pwsh are required")
         expected = {
@@ -1337,7 +1351,7 @@ class WindowsCommitWrapperTests(unittest.TestCase):
 
     def test_attestation_environment_and_state_transports(self) -> None:
         git = shutil.which("git")
-        pwsh = shutil.which("pwsh")
+        pwsh = resolve_powershell_runtime(interop="forbid")
         if not git or not pwsh:
             self.skipTest("git and pwsh are required")
         for identity, wrapper in WINDOWS_COMMIT_WRAPPERS.items():
@@ -1423,7 +1437,7 @@ class WindowsCommitWrapperTests(unittest.TestCase):
 
     def test_attestation_failed_commit_consumes_state_before_retry(self) -> None:
         git = shutil.which("git")
-        pwsh = shutil.which("pwsh")
+        pwsh = resolve_powershell_runtime(interop="forbid")
         if not git or not pwsh:
             self.skipTest("git and pwsh are required")
         for identity, wrapper in WINDOWS_COMMIT_WRAPPERS.items():
@@ -1485,7 +1499,7 @@ class WindowsCommitWrapperTests(unittest.TestCase):
 
     def test_attestation_native_parser_when_jq_is_unavailable(self) -> None:
         git = shutil.which("git")
-        pwsh = shutil.which("pwsh")
+        pwsh = resolve_powershell_runtime(interop="forbid")
         jq = shutil.which("jq")
         if not git or not pwsh:
             self.skipTest("git and pwsh are required")
@@ -1547,7 +1561,7 @@ class WindowsCommitWrapperTests(unittest.TestCase):
 
     def test_opencode_amend_keeps_original_author_and_single_bot_coauthor(self) -> None:
         git = shutil.which("git")
-        pwsh = shutil.which("pwsh")
+        pwsh = resolve_powershell_runtime(interop="forbid")
         if not git or not pwsh:
             self.skipTest("git and pwsh are required")
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1594,7 +1608,7 @@ class WindowsCommitWrapperTests(unittest.TestCase):
 
     def test_opencode_message_file_resists_local_trailer_overrides(self) -> None:
         git = shutil.which("git")
-        pwsh = shutil.which("pwsh")
+        pwsh = resolve_powershell_runtime(interop="forbid")
         if not git or not pwsh:
             self.skipTest("git and pwsh are required")
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1629,7 +1643,7 @@ class WindowsCommitWrapperTests(unittest.TestCase):
             )
 
     def test_bare_commands_resolve_to_powershell_wrappers(self) -> None:
-        pwsh = shutil.which("pwsh")
+        pwsh = resolve_powershell_runtime(interop="forbid")
         if not pwsh:
             self.skipTest("pwsh is required")
         with tempfile.TemporaryDirectory() as temp_dir:

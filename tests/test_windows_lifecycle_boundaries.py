@@ -3,13 +3,14 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
 import unittest
 
 from tests.support.powershell import resolve_powershell_runtime
-from tests.test_chezmoi_lifecycle_render import render_template
+from tests.support.chezmoi_render import render_template
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +26,7 @@ HOOKS = {
     "mcp": "run_onchange_after_claude_mcp_servers.ps1.tmpl",
     "kanban": "run_onchange_after_install_better_beads_kanban.ps1.tmpl",
     "plannotator": "run_onchange_after_install_plannotator.ps1.tmpl",
+    "release-sync": "run_after_windows-release-sync.ps1.tmpl",
 }
 DENY_EXTERNAL = r'''
 function Invoke-WebRequest { throw 'fixture blocked external network' }
@@ -59,6 +61,7 @@ class WindowsLifecycleBoundaryTests(unittest.TestCase):
             "HOME": str(self.root / "home"),
             "USERPROFILE": str(self.root / "home"),
             "GITHUB_API_TOKEN": "",
+            "DOTFILES_RELEASE_SYNC_CONFIG": str(self.root / "home" / "release-sync.json"),
         }
         for name in ("appdata", "localappdata", "temp", "home"):
             (self.root / name).mkdir()
@@ -332,11 +335,14 @@ function Get-Command {
 
     def test_kanban_idempotent_fixture_does_not_install_or_download(self) -> None:
         source = self.render("kanban")
-        sha = "7bf8f1073d527424bcfc46dde132a79b35f013d28209f21a0efa67169d8afcfa"
-        self.assertIn(f'$ExpectedSha             = "{sha}"', source)
+        version_match = re.search(r'^\$ForkVersion\s+= "([^"]+)"', source, re.MULTILINE)
+        sha_match = re.search(r'^\$ExpectedSha\s+= "([0-9a-f]{64})"', source, re.MULTILINE)
+        self.assertIsNotNone(version_match, "rendered script has no $ForkVersion pin")
+        self.assertIsNotNone(sha_match, "rendered script has no 64-hex $ExpectedSha pin")
+        version, sha = version_match.group(1), sha_match.group(1)
         cache = self.root / "localappdata" / "dotfiles" / "better-beads-kanban-vsix"
         cache.mkdir(parents=True)
-        marker = cache / "v2.2.2.installed"
+        marker = cache / f"v{version}.installed"
         marker.write_text(sha, encoding="utf-8")
         self.env["FIXTURE_CODE_LOG"] = str(self.root / "code.log")
         before = r'''
@@ -348,10 +354,10 @@ function Get-Command {
 function code {
   Add-Content -LiteralPath $env:FIXTURE_CODE_LOG -Value ($args -join ' ')
   $global:LASTEXITCODE = 0
-  if ($args[0] -eq '--list-extensions') { 'balaji-dutt.better-beads-kanban@2.2.2' }
+  if ($args[0] -eq '--list-extensions') { 'balaji-dutt.better-beads-kanban@FORK_VERSION' }
   elseif ($args[0] -ne '--uninstall-extension') { throw 'unexpected VS Code command' }
 }
-'''
+'''.replace("FORK_VERSION", version)
         result = self.run_hook("kanban", source=source, before=before)
         self.assert_ok(result)
         self.assertIn("already installed", result.stdout)
@@ -373,6 +379,36 @@ function Test-Path {
         result = self.run_hook("plannotator", before=before)
         self.assert_ok(result)
         self.assertIn("Would install plannotator", result.stdout)
+
+    def test_release_sync_without_config_makes_no_network_call_or_state(self) -> None:
+        result = self.run_hook("release-sync")
+        self.assert_ok(result)
+        self.assertEqual(result.stdout.strip(), "")
+        self.assertFalse((self.root / "localappdata" / "dotfiles").exists())
+
+    def test_release_sync_network_failure_warns_and_keeps_state_in_fixture(self) -> None:
+        dest_parent = self.root / "tools"
+        dest_parent.mkdir()
+        Path(self.env["DOTFILES_RELEASE_SYNC_CONFIG"]).write_text(json.dumps({
+            "schema_version": 1,
+            "releases": [{
+                "name": "fixture",
+                "repo": "owner/repo",
+                "channel": "stable",
+                "asset_pattern": r"^Bundle\.zip$",
+                "dest": str(dest_parent / "fixture"),
+            }],
+        }), encoding="utf-8")
+
+        result = self.run_hook("release-sync")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("WARNING: release-sync: fixture: could not query owner/repo releases", result.stdout)
+        state = json.loads(
+            (self.root / "localappdata" / "dotfiles" / "release-sync" / "fixture.json").read_text(encoding="utf-8-sig")
+        )
+        self.assertIsNone(state["last_check_utc"])
+        self.assertEqual([path.name for path in (dest_parent / "fixture").iterdir()], [])
 
 
 if __name__ == "__main__":

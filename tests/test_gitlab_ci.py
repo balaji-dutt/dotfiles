@@ -5,22 +5,10 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
+from tests.support.gitlab_ci import CI_PATH, top_level_block
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-CI_PATH = REPO_ROOT / ".gitlab-ci.yml"
-
-
-def top_level_block(text: str, name: str) -> str:
-    lines = text.splitlines()
-    start = next(
-        index for index, line in enumerate(lines) if line == f"{name}:"
-    )
-    end = len(lines)
-    for index in range(start + 1, len(lines)):
-        if re.fullmatch(r"[A-Za-z0-9_.-]+:", lines[index]):
-            end = index
-            break
-    return "\n".join(lines[start:end]) + "\n"
 
 
 def job_rules(block: str) -> list[tuple[str, str]]:
@@ -275,6 +263,12 @@ class GitLabCiContractTests(unittest.TestCase):
         self.assertLess(download.start(), checksum.start())
         self.assertLess(checksum.start(), setup.index(installation))
         self.assertLess(setup.index(installation), setup.index("chezmoi --version"))
+
+    def test_history_checks_get_a_full_clone(self) -> None:
+        for name in ("linux-fast", "linux-all"):
+            with self.subTest(job=name):
+                block = top_level_block(self.text, name)
+                self.assertIn('  variables:\n    GIT_DEPTH: "0"\n', block)
 
     def test_linux_fast_installs_jq_before_attestation_tests(self) -> None:
         block = top_level_block(self.text, "linux-fast")

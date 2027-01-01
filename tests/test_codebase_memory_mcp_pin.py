@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import textwrap
 import tomllib
 import unittest
 from pathlib import Path
@@ -13,6 +14,11 @@ CBM_TEMPLATE_VALUE = "{{ .codebase_memory_mcp_version }}"
 
 def read_text(relative_path: str) -> str:
     return (REPO_ROOT / relative_path).read_text(encoding="utf-8")
+
+
+def playbook_task(playbook: str, name: str) -> str:
+    body = playbook.split(f"    - name: {name}\n", 1)[1]
+    return re.split(r"^    (?=\S)", body, maxsplit=1, flags=re.MULTILINE)[0]
 
 
 class CodebaseMemoryMcpPinTests(unittest.TestCase):
@@ -76,10 +82,6 @@ class CodebaseMemoryMcpPinTests(unittest.TestCase):
             "96-codebase-memory-mcp.toml\"",
             ansible,
         )
-        self.assertIn(
-            f'"{CBM_TOOL}" = "{{{{ codebase_memory_mcp_version }}}}"',
-            ansible,
-        )
 
         assert_position = ansible.index("Validate codebase-memory-mcp pin")
         fragment_position = ansible.index(
@@ -88,6 +90,54 @@ class CodebaseMemoryMcpPinTests(unittest.TestCase):
         install_position = ansible.index("Install mise tools from global config")
         self.assertLess(assert_position, fragment_position)
         self.assertLess(fragment_position, install_position)
+
+    def test_wsl_fragment_selects_portable_archives(self) -> None:
+        task = playbook_task(
+            read_text("ansible/wsl-playbook.yml"),
+            "Write mise codebase-memory-mcp pin fragment",
+        )
+        fragment = tomllib.loads(textwrap.dedent(task.split("content: |\n", 1)[1]))
+
+        self.assertEqual(
+            fragment["tools"],
+            {
+                CBM_TOOL: {
+                    "version": "{{ codebase_memory_mcp_version }}",
+                    "platforms": {
+                        "linux-x64": {
+                            "asset_pattern": "codebase-memory-mcp-linux-amd64-portable.tar.gz"
+                        },
+                        "linux-arm64": {
+                            "asset_pattern": "codebase-memory-mcp-linux-arm64-portable.tar.gz"
+                        },
+                    },
+                }
+            },
+        )
+
+    def test_wsl_reinstalls_cbm_only_when_it_does_not_start(self) -> None:
+        ansible = read_text("ansible/wsl-playbook.yml")
+        names = (
+            "Install mise tools from global config",
+            "Check that codebase-memory-mcp starts",
+            "Reinstall codebase-memory-mcp when it does not start",
+            "Verify reinstalled codebase-memory-mcp starts",
+        )
+        positions = [ansible.index(f"- name: {name}\n") for name in names]
+        self.assertEqual(positions, sorted(positions))
+
+        _, probe, reinstall, verify = (playbook_task(ansible, name) for name in names)
+        version_command = "command: mise exec -- codebase-memory-mcp --version\n"
+        condition = "when: codebase_memory_mcp_probe.rc != 0"
+
+        self.assertIn(version_command, probe)
+        self.assertIn("register: codebase_memory_mcp_probe", probe)
+        self.assertIn("failed_when: false", probe)
+        self.assertIn(f"command: mise install --force {CBM_TOOL}\n", reinstall)
+        self.assertIn(condition, reinstall)
+        self.assertIn(version_command, verify)
+        self.assertIn(condition, verify)
+        self.assertNotIn("failed_when", verify)
 
     def test_devcontainer_uses_shared_pin_without_renovate_marker(self) -> None:
         devcontainer = read_text(

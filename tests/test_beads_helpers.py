@@ -3,26 +3,23 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import shutil
-import stat
 import subprocess
 import tempfile
-import textwrap
 import time
 import unittest
+from pathlib import Path
+
+from tests.support.fixtures import write_executable
+from tests.support.powershell import resolve_powershell_runtime
 
 
 ROOT = Path(__file__).resolve().parents[1]
+PWSH = resolve_powershell_runtime(interop="forbid")
 SHELL_HELPERS = {
     "bash": ROOT / "dot_local/share/beads-helpers.bash",
     "zsh": ROOT / "dot_local/share/beads-helpers.zsh",
 }
-
-
-def write_executable(path: Path, content: str) -> None:
-    path.write_text(textwrap.dedent(content).lstrip("\n"), encoding="utf-8")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
 class BeadsShellDispatchTests(unittest.TestCase):
@@ -56,7 +53,7 @@ class BeadsShellDispatchTests(unittest.TestCase):
             printf 'native:%s\n' "$*" >> "$BD_TEST_LOG"
             printf 'native:%s\n' "$*"
             exit "${BD_TEST_NATIVE_EXIT:-0}"
-            """,
+            """, dedent=True,
         )
         assets = self.repo / "assets"
         assets.mkdir()
@@ -70,7 +67,7 @@ class BeadsShellDispatchTests(unittest.TestCase):
             #!/bin/sh
             printf 'sync:%s\n' "$*" >> "$BD_TEST_LOG"
             exit "${BD_TEST_SYNC_EXIT:-0}"
-            """,
+            """, dedent=True,
         )
         self.env = os.environ.copy()
         self.env.update(
@@ -310,7 +307,7 @@ class BeadsShellDispatchTests(unittest.TestCase):
             """
             #!/bin/sh
             printf 'adopt:%s\n' "${BD_NO_REMOTE_ADOPT-unset}" >> "$BD_TEST_LOG"
-            """,
+            """, dedent=True,
         )
         self.env.pop("BD_NO_REMOTE_ADOPT", None)
         for shell in SHELL_HELPERS:
@@ -447,7 +444,7 @@ class BeadsLauncherTests(unittest.TestCase):
                 printf 'delegated stdout\n'
                 printf 'delegated stderr\n' >&2
                 exit 23
-                """,
+                """, dedent=True,
             )
             env = os.environ.copy()
             env.update(
@@ -508,7 +505,7 @@ class BeadsSnapshotTests(unittest.TestCase):
               invalid) printf '%s\n' '{not-json}' > "$output" ;;
               empty) : > "$output" ;;
             esac
-            """,
+            """, dedent=True,
         )
         self.root = self.temp / "share"
         self.root.mkdir()
@@ -681,6 +678,47 @@ class BeadsSnapshotTests(unittest.TestCase):
         self.assertIn("disabled", disabled.stderr)
         self.assertEqual(len(self.log.read_text(encoding="utf-8").splitlines()), before)
 
+    def stub_macos_identity(self, scutil_body: str) -> None:
+        self.env.pop("BD_SNAPSHOT_MACHINE", None)
+        self.env.pop("WSL_DISTRO_NAME", None)
+        self.assertEqual(self.env["BD_SNAPSHOT_ROOT"], str(self.root))
+        write_executable(self.bin_dir / "uname", "#!/bin/sh\necho Darwin\n")
+        write_executable(
+            self.bin_dir / "hostname",
+            """
+            #!/bin/sh
+            if [ "$1" = -s ]; then echo foo; else echo foo.clients.example; fi
+            """, dedent=True,
+        )
+        write_executable(self.bin_dir / "scutil", scutil_body, dedent=True)
+
+    def test_macos_machine_uses_local_hostname(self) -> None:
+        self.stub_macos_identity(
+            """
+            #!/bin/sh
+            [ "$1 $2" = "--get LocalHostName" ] || exit 1
+            echo Balajis-M4-MacBook-Pro
+            """
+        )
+
+        result = self.run_sync("snapshot")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        snapshots = self.snapshots()
+        self.assertEqual(len(snapshots), 1)
+        self.assertEqual(snapshots[0].parent.name, "balajis-m4-macbook-pro-macos")
+        self.assertRegex(snapshots[0].name, r"^dots-balajis-m4-macbook-pro-macos-.*\.jsonl$")
+
+    def test_macos_machine_falls_back_to_hostname_when_scutil_fails(self) -> None:
+        self.stub_macos_identity("#!/bin/sh\nexit 1\n")
+
+        result = self.run_sync("snapshot")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        snapshots = self.snapshots()
+        self.assertEqual(len(snapshots), 1)
+        self.assertEqual(snapshots[0].parent.name, "foo.clients.example-macos")
+
 
 class BeadsSyncRemoteGuardTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -715,7 +753,7 @@ class BeadsSyncRemoteGuardTests(unittest.TestCase):
             #!/bin/sh
             printf 'bd:%s\n' "$*" >> "$BD_TEST_LOG"
             exit 0
-            """,
+            """, dedent=True,
         )
         write_executable(
             self.bin_dir / "dolt",
@@ -723,7 +761,7 @@ class BeadsSyncRemoteGuardTests(unittest.TestCase):
             #!/bin/sh
             printf 'dolt:%s\n' "$*" >> "$BD_TEST_LOG"
             exit 19
-            """,
+            """, dedent=True,
         )
 
     def read_calls(self) -> list[str]:
@@ -785,7 +823,7 @@ class BeadsSyncRemoteGuardTests(unittest.TestCase):
             #!/bin/sh
             printf 'bd:%s\n' "$*" >> "$BD_TEST_LOG"
             exit 0
-            """,
+            """, dedent=True,
         )
         write_executable(
             self.bin_dir / "dolt",
@@ -794,7 +832,7 @@ class BeadsSyncRemoteGuardTests(unittest.TestCase):
             printf 'dolt:%s\n' "$*" >> "$BD_TEST_LOG"
             printf 'name\n'
             exit 0
-            """,
+            """, dedent=True,
         )
 
         result = subprocess.run(
@@ -830,7 +868,7 @@ class BeadsSyncRemoteGuardTests(unittest.TestCase):
               done
             fi
             exit 0
-            """,
+            """, dedent=True,
         )
         write_executable(
             self.bin_dir / "dolt",
@@ -843,7 +881,7 @@ class BeadsSyncRemoteGuardTests(unittest.TestCase):
               *dolt_status*) printf 'table_name,is_ignored\n' ;;
             esac
             exit 0
-            """,
+            """, dedent=True,
         )
         share = self.temp / "share"
         share.mkdir()
@@ -879,7 +917,7 @@ class BeadsSyncRemoteGuardTests(unittest.TestCase):
                 stop_index = calls.index("bd:dolt stop")
                 self.assertLess(export_index, stop_index)
 
-    @unittest.skipUnless(shutil.which("pwsh"), "pwsh is not installed")
+    @unittest.skipUnless(PWSH, "native pwsh is not available")
     def test_powershell_push_refuses_missing_remote_before_bd_calls(self) -> None:
         shutil.copy2(ROOT / "assets/beads-sync.ps1", self.repo / "assets/beads-sync.ps1")
         (self.repo / ".beads/dolt/test").mkdir(parents=True)
@@ -889,7 +927,7 @@ class BeadsSyncRemoteGuardTests(unittest.TestCase):
             #!/bin/sh
             printf 'bd:%s\n' "$*" >> "$BD_TEST_LOG"
             exit 0
-            """,
+            """, dedent=True,
         )
         write_executable(
             self.bin_dir / "dolt",
@@ -898,12 +936,12 @@ class BeadsSyncRemoteGuardTests(unittest.TestCase):
             printf 'dolt:%s\n' "$*" >> "$BD_TEST_LOG"
             printf 'name\n'
             exit 0
-            """,
+            """, dedent=True,
         )
 
         result = subprocess.run(
             [
-                "pwsh",
+                PWSH,
                 "-NoProfile",
                 "-File",
                 str(self.repo / "assets/beads-sync.ps1"),
@@ -923,7 +961,7 @@ class BeadsSyncRemoteGuardTests(unittest.TestCase):
         self.assertTrue(any(line.startswith("dolt:") for line in calls))
         self.assertFalse(any(line.startswith("bd:") for line in calls))
 
-    @unittest.skipUnless(shutil.which("pwsh"), "pwsh is not installed")
+    @unittest.skipUnless(PWSH, "native pwsh is not available")
     def test_powershell_server_verbs_fail_loudly_before_side_effects(self) -> None:
         shutil.copy2(ROOT / "assets/beads-sync.ps1", self.repo / "assets/beads-sync.ps1")
         (self.repo / ".beads/dolt/test").mkdir(parents=True)
@@ -934,7 +972,7 @@ class BeadsSyncRemoteGuardTests(unittest.TestCase):
                 self.log.unlink(missing_ok=True)
                 result = subprocess.run(
                     [
-                        "pwsh",
+                        PWSH,
                         "-NoProfile",
                         "-File",
                         str(self.repo / "assets/beads-sync.ps1"),
@@ -959,7 +997,7 @@ class BeadsSyncRemoteGuardTests(unittest.TestCase):
                 self.assertIn("--host 127.0.0.1 --port 3307", calls[0])
                 self.assertIn("select 1;", calls[0])
 
-    @unittest.skipUnless(shutil.which("pwsh"), "pwsh is not installed")
+    @unittest.skipUnless(PWSH, "native pwsh is not available")
     def test_powershell_init_dry_run_does_not_probe_server(self) -> None:
         shutil.copy2(ROOT / "assets/beads-sync.ps1", self.repo / "assets/beads-sync.ps1")
         self.install_failing_tools()
@@ -968,7 +1006,7 @@ class BeadsSyncRemoteGuardTests(unittest.TestCase):
 
         result = subprocess.run(
             [
-                "pwsh",
+                PWSH,
                 "-NoProfile",
                 "-File",
                 str(self.repo / "assets/beads-sync.ps1"),
@@ -986,12 +1024,21 @@ class BeadsSyncRemoteGuardTests(unittest.TestCase):
         self.assertEqual(self.read_calls(), [])
 
 
-@unittest.skipUnless(shutil.which("pwsh"), "pwsh is not installed")
 class PowerShellBeadsDispatchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        from tests.support.powershell import require_fixture_powershell
+        cls.backend = require_fixture_powershell()
+
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
         self.temp = Path(self.temp_dir.name)
+        self.profile = self.temp / 'profile.ps1'
+        self.profile.write_text(
+            (ROOT / 'private_Documents/PowerShell/Microsoft.PowerShell_profile.ps1').read_text(),
+            encoding='utf-8',
+        )
         self.bin_dir = self.temp / "bin"
         self.bin_dir.mkdir()
         self.repo = self.temp / "repo"
@@ -1040,43 +1087,54 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
         )
 
     def run_wrapper(self, *args: str) -> subprocess.CompletedProcess[str]:
-        encoded_args = ",".join("'" + arg.replace("'", "''") + "'" for arg in args)
+        encoded_args = self.encode_arguments(args)
         command = (
-            f". '{ROOT / 'private_Documents/PowerShell/Microsoft.PowerShell_profile.ps1'}'; "
-            f"bd @({encoded_args}); exit $global:LASTEXITCODE"
+            f". {self.backend.quote(self.temp, self.profile)}; "
+            f"$callArgs = @({encoded_args}); bd @callArgs; exit $global:LASTEXITCODE"
         )
-        return subprocess.run(
-            ["pwsh", "-NoProfile", "-Command", command],
-            cwd=self.repo,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=False,
+        return self.run_command(command)
+
+    def encode_arguments(self, args: tuple[str, ...]) -> str:
+        translated = []
+        for index, arg in enumerate(args):
+            if index and args[index - 1] == '-C':
+                arg = self.backend.path(self.temp, arg)
+            elif arg.startswith('--directory='):
+                arg = '--directory=' + self.backend.path(self.temp, arg.split('=', 1)[1])
+            translated.append("'" + arg.replace("'", "''") + "'")
+        return ','.join(translated)
+
+    def run_command(self, command: str) -> subprocess.CompletedProcess[str]:
+        return self.backend.run(
+            self.temp, cwd=self.repo, command=command, environ=self.env,
+            env_keys=('HOME', 'USERPROFILE', 'BD_TEST_LOG', 'BD_TEST_SYNC_EXIT',
+                      'BD_TEST_NATIVE_EXIT', 'BD_NO_REMOTE_ADOPT'),
+            path_keys=('HOME', 'USERPROFILE', 'BD_TEST_LOG'),
         )
 
+    def read_calls(self, result: subprocess.CompletedProcess[str]) -> list[str]:
+        self.assertTrue(
+            self.log.exists(),
+            f"calls.log was not written (rc={result.returncode}):\n{result.stdout}{result.stderr}",
+        )
+        return self.log.read_text(encoding="utf-8").splitlines()
+
     def run_direct(self, *args: str) -> subprocess.CompletedProcess[str]:
-        encoded_args = ",".join("'" + arg.replace("'", "''") + "'" for arg in args)
+        encoded_args = self.encode_arguments(args)
         command = (
-            f". '{ROOT / 'private_Documents/PowerShell/Microsoft.PowerShell_profile.ps1'}'; "
+            f". {self.backend.quote(self.temp, self.profile)}; "
             "$nativeBd = (Get-Command bd -CommandType Application, ExternalScript | "
             "Select-Object -First 1).Source; "
-            f"& $nativeBd @({encoded_args}); exit $global:LASTEXITCODE"
+            f"$callArgs = @({encoded_args}); & $nativeBd @callArgs; exit $global:LASTEXITCODE"
         )
-        return subprocess.run(
-            ["pwsh", "-NoProfile", "-Command", command],
-            cwd=self.repo,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        return self.run_command(command)
 
     def test_redirect_and_status_propagation(self) -> None:
         self.env["BD_TEST_SYNC_EXIT"] = "19"
         result = self.run_wrapper("dolt", "push")
         self.assertEqual(result.returncode, 19, result.stderr)
         self.assertIn("redirecting", result.stderr)
-        self.assertEqual(self.log.read_text(encoding="utf-8").splitlines(), ["sync:push"])
+        self.assertEqual(self.read_calls(result), ["sync:push"])
 
     def test_rejection_and_passthrough(self) -> None:
         result = self.run_wrapper("dolt", "pull", "--force")
@@ -1086,13 +1144,13 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
 
         result = self.run_wrapper("dolt", "status")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.log.read_text(encoding="utf-8").splitlines(), ["native:dolt status"])
+        self.assertEqual(self.read_calls(result), ["native:dolt status"])
 
     def test_direct_native_resolution_bypasses_the_wrapper(self) -> None:
         result = self.run_direct("dolt", "push")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("redirecting", result.stderr)
-        self.assertEqual(self.log.read_text(encoding="utf-8").splitlines(), ["native:dolt push"])
+        self.assertEqual(self.read_calls(result), ["native:dolt push"])
 
     def test_mutation_snapshot_preserves_native_exit_and_arguments(self) -> None:
         self.env["BD_TEST_SYNC_EXIT"] = "27"
@@ -1100,7 +1158,7 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("automatic Beads JSONL snapshot failed", result.stderr)
         self.assertEqual(
-            self.log.read_text(encoding="utf-8").splitlines(),
+            self.read_calls(result),
             ["native:create No owner", "sync:snapshot"],
         )
 
@@ -1108,7 +1166,7 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
         result = self.run_direct("update", "dots-1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            self.log.read_text(encoding="utf-8").splitlines(),
+            self.read_calls(result),
             ["native:update dots-1"],
         )
 
@@ -1128,7 +1186,7 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
 
         result = self.run_wrapper("sync", "--help")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.log.read_text(encoding="utf-8").splitlines(), ["native:sync --help"])
+        self.assertEqual(self.read_calls(result), ["native:sync --help"])
 
         self.env["BD_TEST_SYNC_EXIT"] = "0"
         for args in (
@@ -1142,7 +1200,7 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
                 result = self.run_wrapper(*args)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(
-                    self.log.read_text(encoding="utf-8").splitlines(),
+                    self.read_calls(result),
                     [f"native:{' '.join(args)}", "sync:snapshot"],
                 )
 
@@ -1154,22 +1212,13 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
         )
         self.env.pop("BD_NO_REMOTE_ADOPT", None)
         encoded = (
-            f". '{ROOT / 'private_Documents/PowerShell/Microsoft.PowerShell_profile.ps1'}'; "
+            f". {self.backend.quote(self.temp, self.profile)}; "
             "bd list; Add-Content -LiteralPath $env:BD_TEST_LOG "
             "-Value ('after:' + [string]$env:BD_NO_REMOTE_ADOPT)"
         )
-        result = subprocess.run(
-            ["pwsh", "-NoProfile", "-Command", encoded],
-            cwd=self.repo,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = self.run_command(encoded)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            self.log.read_text(encoding="utf-8").splitlines(), ["adopt:1", "after:"]
-        )
+        self.assertEqual(self.read_calls(result), ["adopt:1", "after:"])
 
     def test_directory_selectors_and_other_repo_passthrough(self) -> None:
         for selector in (("-C", str(self.repo)), (f"--directory={self.repo}",)):
@@ -1178,7 +1227,7 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
                 result = self.run_wrapper(*selector, "dolt", "pull")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(
-                    self.log.read_text(encoding="utf-8").splitlines(),
+                    self.read_calls(result),
                     ["sync:pull"],
                 )
 
@@ -1186,8 +1235,8 @@ class PowerShellBeadsDispatchTests(unittest.TestCase):
         result = self.run_wrapper("-C", str(self.other_repo), "dolt", "push")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            self.log.read_text(encoding="utf-8").splitlines(),
-            [f"native:-C {self.other_repo} dolt push"],
+            self.read_calls(result),
+            [f"native:-C {self.backend.path(self.temp, self.other_repo)} dolt push"],
         )
 
 

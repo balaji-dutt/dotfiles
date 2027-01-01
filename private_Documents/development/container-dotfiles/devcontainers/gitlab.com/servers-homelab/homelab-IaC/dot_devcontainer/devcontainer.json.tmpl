@@ -5,7 +5,8 @@
 {{- $relayPorts := printf "%s,%s,%s,%s" $p.build $uiPort $p.custom $p.claude -}}
 {{- $relayTransport := "unix" -}}
 {{- if eq .chezmoi.os "darwin" -}}{{- $relayTransport = "tcp" -}}{{- end -}}
-{{- $relayStart := printf "umask 077; mkdir -p \\\"%s/sock\\\"; if command -v python3 >/dev/null 2>&1 && [ -f \\\"%s\\\" ]; then python3 \\\"%s\\\" start --dir \\\"%s\\\" --ports %s --transport %s || echo 'WARN: devcontainer host relay failed to start.' >&2; else echo 'WARN: devcontainer host relay not started; python3 or the relay script is missing.' >&2; fi" $relayDir $relayScript $relayScript $relayDir $relayPorts $relayTransport -}}
+{{- $relayStart := printf `umask 077; mkdir -p "%s/sock"; if command -v python3 >/dev/null 2>&1 && [ -f "%s" ]; then python3 "%s" start --dir "%s" --ports %s --transport %s || echo 'WARN: devcontainer host relay failed to start.' >&2; else echo 'WARN: devcontainer host relay not started; python3 or the relay script is missing.' >&2; fi` $relayDir $relayScript $relayScript $relayDir $relayPorts $relayTransport -}}
+{{- $agentEnsure := `SOCK=/tmp/wsl2-ssh-agent/ssh-agent.sock; if [ ! -x "$HOME/bin/wsl2-pageant.py" ] || ! command -v python3 >/dev/null 2>&1; then echo 'ERROR: WSL host Pageant preflight requires the managed helper and python3.' >&2; exit 1; fi; if ! agent_result="$(SSH_AUTH_SOCK="$SOCK" WSL2_PAGEANT_SSH_AUTH_SOCK="$SOCK" "$HOME/bin/wsl2-pageant.py" --ensure --json)"; then echo 'ERROR: WSL host Pageant helper refused recovery; inspect --check --json on the owning host.' >&2; exit 1; fi; if ! printf '%s' "$agent_result" | python3 -c 'import json,sys; p=json.load(sys.stdin); sys.exit(0 if isinstance(p,dict) and p.get("healthy") is True and p.get("skipped",False) is False else 1)' 2>/dev/null; then echo 'ERROR: WSL host Pageant preflight is unhealthy, skipped, or invalid; refusing container startup.' >&2; exit 1; fi` -}}
 {{- $wslAgent := false -}}
 {{- if ne .chezmoi.os "darwin" -}}{{- if hasKey . "homelab" -}}{{- if .homelab.windows_user -}}{{- $wslAgent = true -}}{{- end -}}{{- end -}}{{- end -}}
 {
@@ -31,27 +32,28 @@
 
   "containerEnv": {
     "DEVCONTAINER": "1", // Additional environment variable for use with chezmoi
-    "FZF_VERSION": "0.74.4", // renovate: datasource=github-releases depName=junegunn/fzf extractVersion=^v(?<version>.*)$
-    "GH_VERSION": "2.102.0", // renovate: datasource=github-releases depName=cli/cli extractVersion=^v(?<version>.*)$
-    "GLAB_VERSION": "1.120.0", // renovate: datasource=gitlab-releases depName=gitlab-org/cli extractVersion=^v(?<version>.*)$
-    "ZOXIDE_VERSION": "0.10.0", // renovate: datasource=github-releases depName=ajeetdsouza/zoxide extractVersion=^v(?<version>.*)$
+    "FZF_VERSION": "0.76.0", // renovate: datasource=github-releases depName=junegunn/fzf extractVersion=^v(?<version>.*)$
+    "GH_VERSION": "2.108.0", // renovate: datasource=github-releases depName=cli/cli extractVersion=^v(?<version>.*)$
+    "GLAB_VERSION": "1.141.0", // renovate: datasource=gitlab-releases depName=gitlab-org/cli extractVersion=^v(?<version>.*)$
+    "ZOXIDE_VERSION": "0.11.0", // renovate: datasource=github-releases depName=ajeetdsouza/zoxide extractVersion=^v(?<version>.*)$
     "LAZYGIT_VERSION": "latest",
-    "AOE_VERSION": "1.19.0", // renovate: datasource=github-releases depName=agent-of-empires/agent-of-empires extractVersion=^v(?<version>.*)$
-    "DOLT_VERSION": "2.4.1", // renovate: datasource=github-releases depName=dolthub/dolt extractVersion=^v(?<version>.*)$
-    "CLAUDE_CODE_VERSION": "2.1.290", // renovate: datasource=npm depName=@anthropic-ai/claude-code
+    "AOE_VERSION": "1.31.0", // renovate: datasource=github-releases depName=agent-of-empires/agent-of-empires extractVersion=^v(?<version>.*)$
+    "DOLT_VERSION": "2.8.4", // renovate: datasource=github-releases depName=dolthub/dolt extractVersion=^v(?<version>.*)$
+    "CLAUDE_CODE_VERSION": "2.1.358", // renovate: datasource=deb depName=claude-code extractVersion=^(?<version>\d+\.\d+\.\d+)-1$
     "CBM_VERSION": "{{ .codebase_memory_mcp_version }}", // source of truth: .chezmoidata.yaml (renovate-tracked there)
-    "HOP_VERSION": "1.9.1", // renovate: datasource=github-releases depName=danmartuszewski/hop extractVersion=^v(?<version>.*)$
-    "TF_MCP_VERSION": "1.3.0", // renovate: datasource=github-releases depName=hashicorp/terraform-mcp-server extractVersion=^v(?<version>.*)$
+    "HOP_VERSION": "1.9.2", // renovate: datasource=github-releases depName=danmartuszewski/hop extractVersion=^v(?<version>.*)$
+    "TF_MCP_VERSION": "1.4.1", // renovate: datasource=github-releases depName=hashicorp/terraform-mcp-server extractVersion=^v(?<version>.*)$
     "DEVCONTAINER_CLIPBOARD_MODE": "osc52",
     "CERTPATH": "/home/vscode/development/keys",
     "CERTFILES_RAW": {{ .CERTFILES_RAW | toJson }},
-    "NVM_VERSION": "0.40.8", // renovate: datasource=github-tags depName=nvm-sh/nvm extractVersion=^v(?<version>.*)$
+    "NVM_VERSION": "0.42.0", // renovate: datasource=github-tags depName=nvm-sh/nvm extractVersion=^v(?<version>.*)$
     "NODE_VERSION": "lts/*",
     "CBM_CACHE_DIR": "/home/vscode/persistent-data/codebase-memory-mcp",
     "TF_DATA_ROOT": "/home/vscode/persistent-data/terraform-data",
     "PLANNOTATOR_PIN_VERSION": "{{ .plannotator_version }}", // source of truth: .chezmoidata.yaml (renovate-tracked there)
     "PLANNOTATOR_SHARE": "disabled",
     "PLANNOTATOR_JINA": "false",
+    "PLANNOTATOR_DATA_DIR": "/home/vscode/.plannotator",
     "PLANNOTATOR_REMOTE": "1",
     "PLANNOTATOR_PORT": "{{ $uiPort }}",
     "BROWSER": "/home/vscode/.local/bin/devcontainer-open-url",
@@ -102,7 +104,7 @@
     // "source=${localWorkspaceFolder}/.git,target=/tmp/host-workspace-git,type=bind,readonly",
     {{- else if hasKey . "homelab" }}
     {{- if .homelab.windows_user }}
-    "source=/tmp/wsl2-ssh-agent,target=/tmp/wsl-ssh-pageant,type=bind",
+    "source=/tmp/wsl2-ssh-agent,target=/tmp/wsl-ssh-pageant,type=bind,readonly",
     {{- end }}
     {{- end }}
     "source=${localEnv:HOME}/.cache/devcontainer-host-relay/homelab-iac/sock,target=/tmp/host-relay,type=bind{{ if eq $relayTransport "tcp" }},readonly{{ end }}",
@@ -117,13 +119,18 @@
       "source": "homelab-iac-data-volume",
       "target": "/home/vscode/persistent-data",
       "type": "volume"
+    },
+    {
+      "source": "homelab-iac-aoe-data-volume",
+      "target": "/home/vscode/.config/agent-of-empires",
+      "type": "volume"
     }
   ],
 
   {{- if $wslAgent }}
-  "initializeCommand": ["bash", "-lc", "umask 077; mkdir -p /tmp/wsl2-ssh-agent; chmod 700 /tmp/wsl2-ssh-agent >/dev/null 2>&1 || true; SOCK=/tmp/wsl2-ssh-agent/ssh-agent.sock; NPIPERELAY=\"/mnt/c/Users/{{ .homelab.windows_user }}/{{ .homelab.npiperelay_path }}\"; if command -v socat >/dev/null 2>&1 && [ -x \"$NPIPERELAY\" ]; then pkill -f 'socat.*npiperelay\\.exe.*ssh-pageant' >/dev/null 2>&1 || true; rm -f \"$SOCK\" >/dev/null 2>&1 || true; if command -v setsid >/dev/null 2>&1; then setsid -f socat EXEC:\"\\\"$NPIPERELAY\\\" -ei -s //./pipe/ssh-pageant\" UNIX-LISTEN:\"$SOCK\",unlink-close,fork,mode=600 </dev/null >/dev/null 2>&1; else nohup socat EXEC:\"\\\"$NPIPERELAY\\\" -ei -s //./pipe/ssh-pageant\" UNIX-LISTEN:\"$SOCK\",unlink-close,fork,mode=600 </dev/null >/dev/null 2>&1 & fi; for ((i=0; i<50; i++)); do SSH_AUTH_SOCK=\"$SOCK\" ssh-add -l >/dev/null 2>&1; rc=$?; if [ \"$rc\" -eq 0 ] || [ \"$rc\" -eq 1 ]; then break; fi; sleep 0.1; done; fi; {{ $relayStart }}"],
+  "initializeCommand": ["bash", "-lc", {{ printf "%s; %s" $agentEnsure $relayStart | toJson }}],
   {{- else }}
-  "initializeCommand": ["bash", "-lc", "{{ $relayStart }}"],
+  "initializeCommand": ["bash", "-lc", {{ $relayStart | toJson }}],
   {{- end }}
 
   "postCreateCommand": ["bash", "/tmp/host-homelab-devcontainer/postCreate.sh", "${containerWorkspaceFolder}"],

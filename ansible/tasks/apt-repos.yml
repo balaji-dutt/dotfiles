@@ -10,26 +10,6 @@
     state: directory
     mode: "0755"
 
-- name: Add eza GPG key
-  become: true
-  ansible.builtin.shell: |
-    wget -qO- https://raw.githubusercontent.com/eza-community/eza/main/deb.asc | gpg --dearmor -o /etc/apt/keyrings/gierens.gpg
-  args:
-    creates: /etc/apt/keyrings/gierens.gpg
-
-- name: Set eza GPG key permissions
-  become: true
-  ansible.builtin.file:
-    path: /etc/apt/keyrings/gierens.gpg
-    mode: "0644"
-
-- name: Add eza repository
-  become: true
-  ansible.builtin.apt_repository:
-    repo: "deb [signed-by=/etc/apt/keyrings/gierens.gpg] http://deb.gierens.de stable main"
-    filename: gierens
-    state: present
-
 - name: Add mise GPG key
   become: true
   ansible.builtin.shell: |
@@ -106,7 +86,6 @@
   become: true
   ansible.builtin.apt:
     name:
-      - eza
       - mise
       - 1password-cli
     state: present

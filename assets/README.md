@@ -72,10 +72,69 @@ python3 assets/check-beads-release-notes.py \
 
 The fixture path is an input seam; the repository does not keep a live release
 snapshot. Exit status 0 is clean, 1 means newer release notes contain an
-incident term that needs review, and 2 means the pins or release data could not
-be trusted. CI runs this check only for `renovate/beads-core-*` push and merge
-request pipelines. Better Beads Kanban uses the separate
-`renovate/beads-kanban-*` dispatch.
+incident term that has not been acknowledged in
+`configs/beads-release-note-acks.json`, and 2 means the pins, release data, or
+acknowledgement file could not be trusted.
+
+The helper also prints the notes for every release between the pin at
+`--base-ref` and the proposed pin. The default ref is
+`origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME`, then
+`origin/$CI_DEFAULT_BRANCH`, then `origin/main`. That output is
+informational. With `--releases-file`, pass
+`--changelog-file <path-to-CHANGELOG.md>` to include the changelog sections
+without contacting the network.
+
+CI runs this check only for `renovate/beads-core-*` push and merge request
+pipelines. Better Beads Kanban uses the separate `renovate/beads-kanban-*`
+dispatch.
+
+### Beads and Dolt toolchain fetch
+
+`assets/beads-toolchain.py` reads the `beads_version` and `dolt_version` pins
+and fetches those exact upstream release binaries into a private directory.
+It never touches the installed `bd` or `dolt`. Linux and macOS only.
+
+```sh
+python3 assets/beads-toolchain.py pins
+python3 assets/beads-toolchain.py pins --ref origin/renovate/beads-core-clients
+python3 assets/beads-toolchain.py fetch --bd 1.3.4 --dolt 2.7.3 --prefix <dir>
+```
+
+Run `pins` from the repository root, or pass `--repo-root`. It prints both
+pins as JSON, from the working tree or from a git ref. `fetch` downloads each
+release archive from GitHub, checks it against the sha256 digest the GitHub
+releases API publishes for that asset, unpacks only the one binary into
+`<dir>/bin`, and confirms that binary reports the requested version. A release
+without a published digest is refused.
+
+`<dir>` must be new, empty, or one this helper created (it leaves a
+`.beads-toolchain` marker), so a mistyped prefix such as `~/.local` is refused
+and the installed binaries stay as they are. A prefix that already holds the
+requested, verified version is reused without downloading; the digest lookup
+still needs the GitHub API.
+
+Exit status 0 is success and 2 means bad input or a download that could not be
+trusted. Set `GITHUB_TOKEN` or `GH_TOKEN` for an authenticated API request; the
+token is never sent to the download hosts.
+
+### Beads and Dolt upgrade rehearsal
+
+`assets/beads-upgrade-rehearsal.py` copies the live Beads database, runs the
+proposed `bd` and `dolt` on the copy, and reports whether the data and this
+repo's helpers survive. Run it on the machine that hosts the Dolt database
+before merging a `renovate/beads-core-*` merge request. Linux and macOS only.
+
+```sh
+python3 assets/beads-upgrade-rehearsal.py \
+  --ref origin/renovate/beads-core-clients --stop-server
+```
+
+It stops the live Dolt server only for the duration of one copy, and only with
+`--stop-server`. Everything else runs against the copy, in a scratch project
+with no Dolt remotes. Exit status 0 is `RESULT: PASS`, 1 means a check failed
+or the run crashed, and 2 means it refused before running the proposed
+binaries. See `docs/beads.md` **Upgrade rehearsal** for the checks, the
+restore point, and the merge checklist.
 
 ### Plannotator slash-command sync
 
@@ -130,6 +189,21 @@ py -3 assets/check-automation-test-inventory.py
 
 Use `--list-candidates` to review the tracked census and `--update-candidates`
 to record it in `configs/automation-candidates.txt`.
+
+### Test selection completeness
+
+Checks, from source alone, that the steps in `configs/test-suites.json` select
+every concrete unittest class once per platform:
+
+```sh
+python3 assets/check-test-selection.py
+```
+
+```powershell
+py -3 assets/check-test-selection.py
+```
+
+See `docs/tooling/test-runner.md` for the rules and the reviewed exceptions.
 See `docs/inventory/automation-testing.md` for discovery rules, classifications,
 and the update workflow. Risk tiers, critical branch matrices, and new-script
 review criteria are documented in `docs/tooling/automation-coverage-policy.md`.
@@ -175,7 +249,7 @@ feature-push workflow are documented in `docs/tooling/continuous-integration.md`
 
 ### Peer environments
 
-Runs this repo's audit and test suites on the other machine (macOS <-> WSL2)
+Runs this repo's audit and test suites on POSIX peers (macOS, Linux, WSL2)
 against a snapshot of the current working tree, when that machine is awake.
 `all` means every reachable other environment; agents should always use it,
 and `fast` is the suite unless the changed test lives only in another one.
@@ -192,6 +266,20 @@ tool needs a longer budget (at least 25 minutes for one peer).
 ./assets/peer-env clean all
 ./assets/peer-env config
 ```
+
+On native Windows, from PowerShell, use Python 3.10+:
+`py -3 ./assets/peer-env probe`, `py -3 ./assets/peer-env audit all <path>`,
+and `py -3 ./assets/peer-env test all fast`. The helper explicitly uses Windows
+OpenSSH, not Git's MSYS SSH. Native destinations, Pageant pipe selection, and
+host-key trust must already be configured; see the Windows prerequisites in
+`docs/tooling/peer-environments.md`.
+
+A native Windows host can also serve. Its key's forced command names
+`peer_env_windows_launcher.py`, copied to a folder only administrators can
+write, which starts `peer-env serve` unelevated; `serve` refuses to run from
+an elevated session. Windows peers are restricted-only, and the `via` config
+key is gone. See "Windows serving" in the same document for the owner
+checklist and the link-following limit.
 
 Peers are listed in `~/.config/dotfiles/peer-envs.json`, which the private
 dotfiles repo applies. The peer side is `peer-env serve`, pinned as the forced
@@ -234,6 +322,29 @@ python3 assets/claude-mcp-apply.py configs/claude-mcp.json
 Windows has a separate PowerShell implementation inside
 `.chezmoiscripts/run_onchange_after_claude_mcp_servers.ps1.tmpl`. See
 `docs/automation/claude-mcp.md`.
+
+### Orphaned CBM index pruning
+
+`cbm-prune-orphans.py` deletes codebase-memory-mcp indexes whose repository
+root no longer exists, such as removed agent worktrees. The POSIX and Windows
+`zz-prune-codebase-memory-mcp` apply hooks run it with `--apply` on every
+`chezmoi apply` and protect the chezmoi working tree. An index is deleted only
+when its root is absent and either the root's parent directory exists and is
+not empty, or the nearest existing ancestor lies inside a Git working tree.
+Indexes on an unmounted volume outside any checkout are kept. A root that
+cannot be checked is kept too. Without `--apply` it only reports:
+
+```sh
+python3 -I assets/cbm-prune-orphans.py
+python3 -I assets/cbm-prune-orphans.py --apply --keep "$(chezmoi source-path)"
+```
+
+The Windows hook probes `python3`, `python`, then `py -3` for Python 3.9+ and
+prefers `~/.local/codebase-memory-mcp.exe`. Windows drive/share roots and
+incompletely qualified paths are kept; `--keep` is case-insensitive there.
+A missing interpreter or binary skips pruning. A CLI error or 180-second
+timeout warns and skips while another CBM process runs, otherwise it fails.
+See `docs/automation/claude-mcp.md`.
 
 ### Existing Git hook sync
 
@@ -281,6 +392,12 @@ python3 assets/git-template-hook-sync.py \
   --template-hooks-dir "$HOME/.config/git/template/hooks" \
   --repo-root "$HOME/Documents/development"
 ```
+
+`--root-timeout SECONDS` scans each root in its own process and prints a summary
+per root. A root that does not finish in time, such as a stalled network mount,
+is skipped with a warning and does not fail the run. Synchronization errors in
+any root still exit 1. The POSIX apply hook passes `--root-timeout 60`; the
+Windows hook sets no limit.
 
 ### macOS / Linux / WSL2
 

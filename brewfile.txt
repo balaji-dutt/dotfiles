@@ -42,12 +42,14 @@ brew "mas"
 brew "mise"
 # Swiss-army knife of markup format conversion
 brew "pandoc"
+# Static analysis and lint tool, for (ba)sh scripts
+brew "shellcheck"
 # Send macOS User Notifications from the command-line
 brew "terminal-notifier"
 # Feature-rich command-line audio/video downloader
 brew "yt-dlp"
 # The AI coding agent built for the terminal.
-brew "anomalyco/tap/opencode"
+brew "anomalyco/tap/opencode", pin: true
 # Monitor your AI coding tool quotas from a single TUI dashboard
 brew "janekbaraniewski/tap/openusage", link: true, trusted: true
 # Modern fasd-style quick access to files and directories
@@ -66,6 +68,8 @@ cask "alt-tab"
 cask "app-tamer"
 # Hard disk backup and cloning utility
 cask "carbon-copy-cloner"
+# Anthropic's official Claude AI desktop app
+cask "claude"
 # Terminal-based AI coding assistant
 cask "claude-code@latest"
 # Screen capturing tool
@@ -78,8 +82,11 @@ cask "dash"
 cask "espanso"
 # Web browser
 cask "firefox"
+# Consolas with Powerline status line symbols
 cask "font-consolas-for-powerline"
+# JetBrains Mono patched with Nerd Fonts developer icons
 cask "font-jetbrains-mono-nerd-font"
+# Source Code Pro patched with Nerd Fonts developer icons
 cask "font-sauce-code-pro-nerd-font"
 # Web browser
 cask "google-chrome"
@@ -101,6 +108,8 @@ cask "notebooks"
 cask "notion"
 # Knowledge base that works on top of a local folder of plain text Markdown files
 cask "obsidian"
+# Cloud storage client
+cask "onedrive"
 # AI usage tracker for Cursor, Claude Code, Codex, Copilot and more
 cask "openusage"
 # Replacement for Docker Desktop
@@ -119,8 +128,6 @@ cask "sublime-merge"
 cask "sublime-text"
 # Control windows and applications right from your trackpad
 cask "swish"
-# Menu bar manager
-cask "thaw@beta"
 # Customizable email client
 cask "thunderbird"
 # Open-source code editor

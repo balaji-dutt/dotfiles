@@ -137,23 +137,29 @@ user decision.
 
 ## Current consumer evidence
 
-Integrity and dependency-free inert checks pass: eight Python tests passed and
-the enabled test skipped because no prepared package was supplied. The inert
-fixture covers 15 availability cases. Repository regressions, reviews, audits
-and peer checks are separate evidence; none substitutes for enabled wiring.
+**The required local enabled fixture passed without a waiver.** On the
+integrated source, all ten consumer tests passed with no skips: eight integrity
+tests, dependency-free inert loading and real-dependency enabled wiring. The
+inert fixture covers 15 availability cases. The enabled result uses the actual
+dotfiles policy, frozen dependencies and fake native host described above; it
+does not establish live OpenCode loading, accounts or permission enforcement.
 
-Dependency preparation remains blocked by
-[CC Safety Net #319](https://github.com/kenryu42/cc-safety-net/issues/319).
-An initial write was refused before preparation files existed. After an
-operator-approved exact-file exception, isolated public configuration files
-were created, but the installation command was refused before execution on
-`npm_config_userconfig=…/.npmrc`. The reported assignment-path parsing cause is
-source-backed, not an independently replayed parser trace. No dependencies were
-installed. The operator removed the temporary exception; both guard protections
-remain enabled. No denied preparation is retried for this checkpoint.
+The original checkpoint was blocked by
+[CC Safety Net #319](https://github.com/kenryu42/cc-safety-net/issues/319): an
+exact-file exception allowed public preparation files, but the installation
+was still refused before execution on `npm_config_userconfig=…/.npmrc`.
+The installed 2.12.7 guard contains the released fix. Under explicit operator
+approval, isolated frozen preparation subsequently installed only
+`jsonc-parser@3.3.1` and `picomatch@4.0.7`, with lifecycle scripts and pnpm hooks
+disabled. The operator removed the temporary exception; independent readback
+confirmed empty allow paths and both protections enabled.
 
-The required enabled fixture remains **skipped/blocked, not verified**. This is
-not completed adoption, even if the surrounding checkpoint checks pass.
+The runner and direct unittest import preserve the exact explicit prepared
+package input through normal isolation. Missing input still skips enabled
+wiring, so a fast-suite PASS without that input is not another enabled PASS.
+The separate homelab fixture gap remains unverified; this result does not waive
+or claim its execution. Deployment and actual activation remain separately
+approved work.
 
 The owner's immutable README contains its own historical platform results.
 Those are not consumer verification results. Follow the current dotfiles

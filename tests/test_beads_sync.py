@@ -8,10 +8,10 @@ import unittest
 from pathlib import Path
 
 from tests.support.fixtures import init_git_repository, isolated_environment, write_executable
+from tests.support.powershell import require_fixture_powershell
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-POWERSHELL_IMAGE = "local/powershell-audit:lts"
 CLONE_LOCAL_FKS = (
     ("events", "fk_events_issue", "issue_id", "issues", "id"),
     ("wisp_dependencies", "fk_wisp_dep_issue", "issue_id", "wisps", "id"),
@@ -79,6 +79,7 @@ case "$query" in
       printf 'fk:%s\n' "$fk"
     done
     ;;
+  *'from issues;'*) printf 'n\n5\n' ;;
   'select count(*) as n from '*)
     table=$(printf '%s' "$query" | sed -n 's/^select count(\*) as n from \([a-z_]*\) .*/\1/p')
     count=$(printf ' %s ' "${DOLT_ORPHANS:-}" | sed -n "s/.* $table=\([0-9]*\) .*/\1/p")
@@ -125,7 +126,6 @@ case "$query" in
     index=0
     while [ "$index" -lt "$count" ]; do printf 'wisp_%s\n' "$index"; index=$((index + 1)); done
     ;;
-  *'from issues;'*) printf 'n\n5\n' ;;
   *"_project_id"*) printf 'value\nlocal-id\n' ;;
 esac
 exit 0
@@ -159,6 +159,8 @@ if [ "${1:-}" = version ]; then
   exit 0
 fi
 if [ "${1:-}" = init ]; then
+  cat .beads/config.local.yaml >"$BD_SYNC_TEST_LOG.init-local-config" 2>/dev/null ||
+    printf 'absent\n' >"$BD_SYNC_TEST_LOG.init-local-config"
   [ "${BD_INIT_RC:-0}" = 0 ] || exit "$BD_INIT_RC"
   mkdir -p .beads/dolt/dots
   exit 0
@@ -311,6 +313,42 @@ class BeadsSyncUpgradeContract:
                 self.assertEqual(bd_calls, [["version", "--json"]])
                 self.assertFalse(any("dolt_pull(" in query for query in self.queries()))
 
+    def make_remote_mirror(self, *, broken: bool) -> None:
+        mirror = self.repo / ".beads/dolt/dots/.dolt/git-remote-cache/abc/repo.git"
+        mirror.parent.mkdir(parents=True)
+        subprocess.run(
+            ["git", "init", "--quiet", "--bare", str(mirror)],
+            env=self.fixture.env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        if broken:
+            ref = mirror / "refs/dolt/remotes/origin/dolt/data/last"
+            ref.parent.mkdir(parents=True)
+            ref.write_bytes(b"")
+
+    def test_broken_mirror_ref_refuses_pull_and_push(self) -> None:
+        self.make_remote_mirror(broken=True)
+        for command in ("pull", "push"):
+            with self.subTest(command=command):
+                self.clear_calls()
+                result = self.run_sync(command)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("broken ref refs/dolt/remotes/origin/dolt/data/last", result.stderr)
+                self.assertIn("'Remote mirror has a broken ref'", result.stderr)
+                bd_calls = [arguments for _, arguments in self.calls("bd")]
+                self.assertNotIn(["dolt", "stop"], bd_calls)
+                self.assertNotIn(["dolt", "push"], bd_calls)
+                self.assertFalse(any("dolt_pull(" in query for query in self.queries()))
+
+    def test_intact_mirror_lets_pull_proceed(self) -> None:
+        self.make_remote_mirror(broken=False)
+        result = self.run_sync("pull")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        pull_queries = [query for query in self.queries() if "dolt_pull(" in query]
+        self.assertEqual(len(pull_queries), 1)
+
     def test_missing_recorded_bd_version_skips_the_check(self) -> None:
         result = self.run_sync("pull", env_updates={"DOLT_BD_VERSION": ""})
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -455,6 +493,52 @@ class BeadsSyncPosixTests(BeadsSyncUpgradeContract, BeadsSyncFixture, unittest.T
             check=False,
         )
 
+    def prepare_pinned_init(self, *, listener_port: str = "") -> str:
+        shutil.rmtree(self.repo / ".beads/dolt", ignore_errors=True)
+        local_config = 'remote: "https://example.invalid/sync"\ndolt.port: 31234\n'
+        (self.repo / ".beads/config.local.yaml").write_text(local_config, encoding="utf-8")
+        write_executable(
+            self.fixture.fake_bin / "ss",
+            "#!/bin/sh\n"
+            "printf 'State Recv-Q Send-Q Local Address:Port Peer Address:Port\\n'\n"
+            f"[ -z '{listener_port}' ] || "
+            f"printf 'LISTEN 0 128 127.0.0.1:{listener_port} 0.0.0.0:*\\n'\n",
+        )
+        return local_config
+
+    def test_init_keeps_only_the_port_pin_visible_to_bd_init(self) -> None:
+        local_config = self.prepare_pinned_init()
+        result = self.run_sync(
+            "init", env_updates={"BEADS_DOLT_SERVER_PORT": "", "DOLT_FKS_PRESENT": ""}
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        seen = Path(f"{self.call_log}.init-local-config").read_text(encoding="utf-8")
+        self.assertEqual(seen, "dolt.port: 31234\n")
+        restored = (self.repo / ".beads/config.local.yaml").read_text(encoding="utf-8")
+        self.assertEqual(restored, local_config)
+        self.assertFalse((self.repo / ".beads/config.local.yaml.init-hold").exists())
+
+    def test_failed_init_restores_the_held_config_over_the_stand_in(self) -> None:
+        local_config = self.prepare_pinned_init()
+        result = self.run_sync(
+            "init", env_updates={"BEADS_DOLT_SERVER_PORT": "", "BD_INIT_RC": "19"}
+        )
+        self.assertNotEqual(result.returncode, 0)
+        seen = Path(f"{self.call_log}.init-local-config").read_text(encoding="utf-8")
+        self.assertEqual(seen, "dolt.port: 31234\n")
+        restored = (self.repo / ".beads/config.local.yaml").read_text(encoding="utf-8")
+        self.assertEqual(restored, local_config)
+        self.assertFalse((self.repo / ".beads/config.local.yaml.init-hold").exists())
+
+    def test_init_refuses_a_foreign_listener_on_the_pinned_port(self) -> None:
+        local_config = self.prepare_pinned_init(listener_port="31234")
+        result = self.run_sync("init", env_updates={"BEADS_DOLT_SERVER_PORT": ""})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("port 31234 still has a listener", result.stderr)
+        self.assertNotIn(["init"], [arguments[:1] for _, arguments in self.calls("bd")])
+        restored = (self.repo / ".beads/config.local.yaml").read_text(encoding="utf-8")
+        self.assertEqual(restored, local_config)
+
     def test_conflicting_pull_relinks_after_the_abort(self) -> None:
         result = self.run_sync(
             "pull", env_updates={"DOLT_CONFLICT_ROWS": "issues,1", "DOLT_FKS_PRESENT": ""}
@@ -561,20 +645,7 @@ class BeadsSyncPowerShellTests(BeadsSyncUpgradeContract, BeadsSyncFixture, unitt
     def setUpClass(cls) -> None:
         if os.name == "nt":
             raise unittest.SkipTest("native Windows execution is opportunistic for this suite")
-        cls.pwsh = shutil.which("pwsh")
-        cls.docker = shutil.which("docker")
-        if cls.pwsh:
-            return
-        if not cls.docker:
-            raise unittest.SkipTest("pwsh and docker are unavailable")
-        inspected = subprocess.run(
-            [cls.docker, "image", "inspect", POWERSHELL_IMAGE],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if inspected.returncode != 0:
-            raise unittest.SkipTest(f"local image {POWERSHELL_IMAGE} is unavailable")
+        cls.backend = require_fixture_powershell()
 
     def run_sync(
         self, *arguments: str, env_updates: dict[str, str] | None = None
@@ -583,94 +654,21 @@ class BeadsSyncPowerShellTests(BeadsSyncUpgradeContract, BeadsSyncFixture, unitt
         if env_updates:
             env.update(env_updates)
         script = self.repo / "assets/beads-sync.ps1"
-        if self.pwsh:
-            return subprocess.run(
-                [self.pwsh, "-NoProfile", "-File", str(script), *arguments],
-                cwd=self.repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-
-        def container_path(value: str) -> str:
-            relative = Path(value).resolve().relative_to(self.fixture.root.resolve())
-            return "/fixture/" + relative.as_posix()
-
-        allowed_names = {
-            "GIT_CONFIG_GLOBAL",
-            "GIT_CONFIG_SYSTEM",
-            "GIT_TERMINAL_PROMPT",
-            "HOME",
-            "PATH",
-            "TEMP",
-            "TMP",
-            "TMPDIR",
-            "USERPROFILE",
-        }
-        container_env = {
-            name: value
-            for name, value in env.items()
-            if name in allowed_names
-            or name.startswith(("BD_", "BEADS_", "DOLT_", "XDG_"))
-        }
-        for name in (
-            "BD_SNAPSHOT_ROOT",
-            "BD_SYNC_TEST_LOG",
-            "GIT_CONFIG_GLOBAL",
-            "GIT_CONFIG_SYSTEM",
-            "HOME",
-            "TEMP",
-            "TMP",
-            "TMPDIR",
-            "USERPROFILE",
-            "XDG_CACHE_HOME",
-            "XDG_CONFIG_HOME",
-        ):
-            if container_env.get(name):
-                container_env[name] = container_path(container_env[name])
-        container_env["PATH"] = "/fixture/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-        argv = [
-            self.docker,
-            "run",
-            "--rm",
-            "--network",
-            "none",
-            "--user",
-            f"{os.getuid()}:{os.getgid()}",
-        ]
-        argv.extend(
-            [
-                "--mount",
-                f"type=bind,src={self.fixture.root},dst=/fixture",
-                "--workdir",
-                container_path(str(self.repo)),
-            ]
-        )
-        for name, value in sorted(container_env.items()):
-            argv.extend(["--env", f"{name}={value}"])
-        argv.extend(
-            [
-                "--entrypoint",
-                "pwsh",
-                POWERSHELL_IMAGE,
-                "-NoProfile",
-                "-File",
-                container_path(str(script)),
-                *arguments,
-            ]
-        )
-        return subprocess.run(argv, capture_output=True, text=True, check=False)
-
-    def test_init_compares_wisp_tables_before_and_after_reset(self) -> None:
-        if not self.pwsh:
-            self.skipTest(f"{POWERSHELL_IMAGE} has no git, which init needs")
-        super().test_init_compares_wisp_tables_before_and_after_reset()
-
-    def test_init_relinks_after_the_reset(self) -> None:
-        if not self.pwsh:
-            self.skipTest(f"{POWERSHELL_IMAGE} has no git, which init needs")
-        super().test_init_relinks_after_the_reset()
+        paths = ('BD_SNAPSHOT_ROOT', 'BD_SYNC_TEST_LOG', 'GIT_CONFIG_GLOBAL',
+                 'GIT_CONFIG_SYSTEM', 'HOME', 'TEMP', 'TMP', 'TMPDIR', 'USERPROFILE',
+                 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME')
+        values = ('GIT_TERMINAL_PROMPT', 'BD_SYNC_REMOTE', 'BEADS_DOLT_SERVER_PORT',
+                  'BD_AUTO_SNAPSHOT', 'BD_SNAPSHOT_MACHINE', 'BD_EXPORT_MODE', 'BD_VERSION_STRING',
+                  'BD_INIT_RC', 'BD_START_RC', 'BD_COMMIT_OUTPUT', 'BD_COMMIT_RC',
+                  'BD_PUSH_OUTPUT', 'BD_PUSH_RC', 'BD_NO_REMOTE_ADOPT',
+                  'DOLT_SERVER_RC', 'DOLT_FK_SCAN_RC', 'DOLT_FK_TABLES', 'DOLT_FKS_PRESENT',
+                  'DOLT_ORPHANS', 'DOLT_ALTER_RC', 'DOLT_ABORT_RC', 'DOLT_DIRTY_ROWS',
+                  'DOLT_REMOTE_NAME', 'DOLT_REMOTE_URL', 'DOLT_BRANCH', 'DOLT_PULL_OUTPUT',
+                  'DOLT_PULL_RC', 'DOLT_CONFLICT_ROWS', 'DOLT_HEAD_TABLES', 'DOLT_BD_VERSION',
+                  'DOLT_WISPS_BEFORE', 'DOLT_WISPS_AFTER')
+        return self.backend.run(self.fixture.root, cwd=self.repo, script=script,
+                                args=arguments, environ=env, env_keys=(*paths, *values),
+                                path_keys=paths)
 
     def test_status_refusal_and_single_session_pull_match_posix_contract(self) -> None:
         refused = self.run_sync(
@@ -707,6 +705,7 @@ class BeadsSyncPowerShellTests(BeadsSyncUpgradeContract, BeadsSyncFixture, unitt
         self.prepare_init_failure()
         result = self.run_sync("init", env_updates={"BD_INIT_RC": "19"})
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("bd init failed (exit 19)", result.stderr)
         remote = subprocess.run(
             ["git", "remote", "get-url", "origin"],
             cwd=self.repo,

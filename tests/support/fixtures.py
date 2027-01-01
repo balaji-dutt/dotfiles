@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
+import textwrap
 from contextlib import contextmanager
 from dataclasses import dataclass
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
+from types import ModuleType
 from typing import Iterator
 
 
@@ -84,22 +87,67 @@ def isolated_environment(*, prefix: str = "dotfiles-test-") -> Iterator[Isolated
         yield IsolatedEnvironment(root, home, fake_bin, env)
 
 
-def write_executable(path: Path, content: str) -> Path:
+def load_script_module(path: Path, name: str, *, add_parent_to_path: bool = False) -> ModuleType:
+    """Import a script without a .py suffix and register it in sys.modules as name."""
+    loader = SourceFileLoader(name, str(path))
+    spec = spec_from_loader(name, loader)
+    if spec is None:
+        raise RuntimeError(f"could not create an import spec for {path}")
+    module = module_from_spec(spec)
+    sys.modules[name] = module
+    if add_parent_to_path:
+        sys.path.insert(0, str(path.parent))
+    try:
+        loader.exec_module(module)
+    finally:
+        if add_parent_to_path:
+            sys.path.pop(0)
+    return module
+
+
+def restricted_lifecycle_env(home: Path, fake_bin: Path) -> dict[str, str]:
+    """Return the minimal environment a rendered POSIX lifecycle hook needs."""
+    return {
+        "HOME": str(home),
+        "PATH": f"{fake_bin}:/usr/bin:/bin",
+        "TMPDIR": str(home),
+        "LC_ALL": "C",
+        "CHEZMOI_NO_TTY": "1",
+    }
+
+
+def write_executable(path: Path, content: str, *, dedent: bool = False) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    text = textwrap.dedent(content).lstrip("\n") if dedent else content
+    path.write_text(text, encoding="utf-8")
     path.chmod(0o755)
     return path
 
 
+def git_bash_candidates(*, windows: bool = os.name == "nt") -> list[str]:
+    """Bash executables to probe, the Git for Windows launcher (bin/bash.exe) first."""
+    fallback = shutil.which("bash")
+    candidates: list[str] = []
+    if windows:
+        # Only the launcher puts usr/bin (cygpath, coreutils) on PATH; usr/bin/bash.exe does not.
+        for found in (shutil.which("git"), fallback):
+            if not found:
+                continue
+            for ancestor in list(Path(found).parents)[:3]:
+                launcher = ancestor / "bin" / "bash.exe"
+                if launcher.is_file() and (ancestor / "usr" / "bin").is_dir():
+                    candidates.append(str(launcher))
+                    break
+    if fallback:
+        candidates.append(fallback)
+    unique: dict[str, str] = {}
+    for candidate in candidates:
+        unique.setdefault(os.path.normcase(candidate), candidate)
+    return list(unique.values())
+
+
 def compatible_bash(checkout_file: Path, fixture_directory: Path) -> str | None:
-    candidates = [shutil.which("bash")]
-    if os.name == "nt":
-        git = shutil.which("git")
-        if git:
-            candidates.insert(0, str(Path(git).parent.parent / "bin" / "bash.exe"))
-    for candidate in dict.fromkeys(candidates):
-        if not candidate or not Path(candidate).is_file():
-            continue
+    for candidate in git_bash_candidates():
         try:
             result = subprocess.run(
                 [candidate, "-c", 'test -f "$1" && test -d "$2"', "bash",
@@ -136,12 +184,6 @@ def write_json(path: Path, payload: object) -> Path:
 
 def read_json(path: Path) -> object:
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def append_json_line(path: Path, payload: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(payload, sort_keys=True) + "\n")
 
 
 def read_json_lines(path: Path) -> list[object]:
@@ -221,15 +263,3 @@ def init_git_repository(
         run_git(path, "config", "user.name", "Test User", env=env)
         run_git(path, "config", "user.email", "test@example.com", env=env)
     return path
-
-
-@contextmanager
-def loopback_listener() -> Iterator[socket.socket]:
-    """Yield a TCP listener bound only to loopback on an ephemeral port."""
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        listener.bind(("127.0.0.1", 0))
-        listener.listen(1)
-        yield listener
-    finally:
-        listener.close()

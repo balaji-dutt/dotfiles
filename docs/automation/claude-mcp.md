@@ -128,7 +128,7 @@ version has one Renovate-managed source in `.chezmoidata.yaml`:
 | Platform | Binary source |
 | :--- | :--- |
 | macOS | shared pin rendered into `private_dot_config/mise/conf.d/96-codebase-memory-mcp.toml.tmpl` and installed by mise |
-| WSL2 | shared pin passed to Ansible, written as a mise fragment before `mise install` |
+| WSL2 | shared pin passed to Ansible, written as a mise fragment before `mise install`; the fragment selects the static portable archive because the standard Linux build can require a newer glibc than the distro ships |
 | Dev Container | shared pin rendered as `CBM_VERSION`; portable release archive installed to `/usr/local/bin` by `postCreate.sh` |
 | Native Windows | shared pin installed to `~/.local/codebase-memory-mcp.exe` by `run_after_install_codebase-memory-mcp.ps1.tmpl` |
 
@@ -154,6 +154,29 @@ pre-existing database is stale, so structural agents with explicit
 `persistence: false`; known limit or safety refusals still require direct-source
 fallback. Restart Claude Code after a configuration apply so its MCP process
 reads the reconciled cache setting.
+
+CBM never removes an index when its repository disappears, so every removed
+agent worktree leaves one behind (about 60 MB each for this repo). On macOS,
+Linux, and WSL2, `run_after_zz-prune-codebase-memory-mcp.sh.tmpl` runs
+`assets/cbm-prune-orphans.py --apply` on every apply. Native Windows uses the
+matching `.ps1.tmpl` hook and the same Python 3.9+ helper. It deletes a project
+only when its root is gone and either the root's parent directory still exists
+and is not empty, or the nearest existing ancestor lies inside a Git working
+tree. The second rule covers the last removed worktree under `worktrees/` or
+`.claude/worktrees/`. It never deletes the chezmoi working tree. An orphan
+outside any checkout whose parent is empty or missing stays, because that is
+what an unmounted share looks like; delete it by hand with
+`codebase-memory-mcp cli delete_project --project <name>` once you know it is
+gone for good. The Git-checkout rule cannot protect a share mounted beneath a
+directory that is itself a working tree, such as a home directory with its own
+`.git`; such an index is deleted while the share is unmounted and rebuilt by
+auto-index on the next session in that repository.
+This hook is the one deliberate exception to the `delete_project` deny below:
+it runs as you during an apply, not as an agent tool call. Windows drive/share
+roots and incompletely qualified paths are retained, and `--keep` matching is
+case-insensitive there. Missing Python or CBM skips pruning. A CLI error or
+180-second timeout warns and skips when another CBM process is running;
+without one, it fails the apply.
 
 `dot_claude/settings-base.json` allows the nine read-only cbm tools outright and
 denies `mcp__cbm__delete_project`. `index_repository`, `query_graph`,

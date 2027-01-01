@@ -4,9 +4,11 @@ import json
 import contextlib
 import io
 import os
+import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -14,13 +16,12 @@ import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 
 from tests.support.fixtures import (
     init_git_repository,
     isolated_environment,
+    load_script_module,
     read_json_lines,
     run_git,
     write_executable,
@@ -39,8 +40,15 @@ UNAME = {
     "macos": ("Darwin", "24.6.0"),
     "wsl2": ("Linux", "5.15.167.4-microsoft-standard-WSL2"),
     "linux": ("Linux", "6.1.0-generic"),
+    "windows": ("Windows", "10.0.26100"),
 }
 REPO_REL = "Documents/development/dotfiles"
+
+
+def process_table() -> list[tuple[int, int, str, str]]:
+    result = subprocess.run(["ps", "-axo", "pid=,pgid=,stat=,lstart="], capture_output=True, text=True, check=True)
+    return [(int(fields[0]), int(fields[1]), fields[2], fields[3])
+            for line in result.stdout.splitlines() if len(fields := line.split(None, 3)) == 4]
 
 FAKE_SSH = f"""#!{sys.executable}
 import json, os, pathlib, subprocess, sys, time
@@ -80,8 +88,13 @@ if mode == "fail":
     sys.stderr.write(peer.get("stderr", ""))
     sys.exit(peer.get("exit", 255))
 if mode == "hang":
+    sys.stderr.write(peer.get("stderr", ""))
+    sys.stderr.flush()
     time.sleep(peer.get("seconds", 30))
     sys.exit(255)
+if mode == "scripted":
+    sys.stdout.write(peer.get("stdout", ""))
+    sys.exit(peer.get("exit", 0))
 env = {{k: v for k, v in os.environ.items() if k not in ("FAKE_SSH_STATE", "FAKE_SSH_LOG", "SSH_ORIGINAL_COMMAND")}}
 for name in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
     env.pop(name, None)
@@ -115,6 +128,18 @@ mode=ok
 case "$mode" in
   slow) echo $$ > .cz-audit/child.pid; sleep 30 ;;
   delay) sleep 0.4 ;;
+  rendezvous)
+    meeting=$(cat rendezvous.txt); : > "$meeting/$$"; tries=0
+    while [ "$(ls "$meeting" | wc -l)" -lt 2 ]; do
+      tries=$((tries + 1)); [ "$tries" -gt 100 ] && { echo "ERROR: peers did not overlap" >&2; exit 9; }
+      sleep 0.1
+    done
+    echo "rendezvous home=$HOME" ;;
+  alone)
+    meeting=$(cat rendezvous.txt); : > "$meeting/$$"; sleep 0.5
+    count=$(ls "$meeting" | wc -l); rm "$meeting/$$"
+    [ "$count" -eq 1 ] || { echo "ERROR: peers overlapped" >&2; exit 9; }
+    echo "alone home=$HOME" ;;
   error) echo "ERROR: stub failure for $2" >&2; exit 0 ;;
   exit7) exit 7 ;;
 esac
@@ -135,20 +160,13 @@ echo "stub tests ran: $*"
 """
 
 
+def kill_quietly(pid: int) -> None:
+    with contextlib.suppress(OSError):
+        os.kill(pid, signal.SIGKILL)
+
+
 def load_helper_module():
-    name = "peer_env_test_module"
-    loader = SourceFileLoader(name, str(SOURCE_HELPER))
-    spec = spec_from_loader(name, loader)
-    if spec is None:
-        raise RuntimeError("could not create helper module spec")
-    module = module_from_spec(spec)
-    sys.modules[name] = module
-    sys.path.insert(0, str(SOURCE_HELPER.parent))
-    try:
-        loader.exec_module(module)
-    finally:
-        sys.path.pop(0)
-    return module
+    return load_script_module(SOURCE_HELPER, "peer_env_test_module", add_parent_to_path=True)
 
 
 MODULE = load_helper_module()
@@ -221,6 +239,7 @@ class PeerFixture:
             "bin": str(peer_bin),
             "helper": str(repo / "assets" / "peer-env"),
             "stderr": spec.get("stderr", ""),
+            "stdout": spec.get("stdout", ""),
             "exit": spec.get("exit", 255),
             "seconds": spec.get("seconds", 30),
         }
@@ -458,11 +477,63 @@ class LifecycleTests(unittest.TestCase):
 
     def test_old_server_is_refused_before_publish(self) -> None:
         helper = self.fixture.peer_repo("peer") / "assets" / "peer-env"
-        helper.write_text(helper.read_text().replace('"capabilities": [RUN_CAPABILITY]', '"capabilities": []'))
+        helper.write_text(helper.read_text().replace(
+            '"capabilities": [RUN_CAPABILITY, TEST_SELECTION_CAPABILITY]', '"capabilities": []'))
         result = self.fixture.run("test", "all", "fast")
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertIn("server-first rollout", result.stderr)
         self.assertFalse(any("receive-pack" in call["command"] for call in self.fixture.ssh_calls()))
+
+    def test_selection_needs_a_server_that_advertises_it(self) -> None:
+        helper = self.fixture.peer_repo("peer") / "assets" / "peer-env"
+        source = helper.read_text()
+        self.assertIn('"capabilities": [RUN_CAPABILITY, TEST_SELECTION_CAPABILITY]', source)
+        helper.write_text(source.replace(
+            '"capabilities": [RUN_CAPABILITY, TEST_SELECTION_CAPABILITY]', '"capabilities": [RUN_CAPABILITY]'))
+        for extra in (["--step", "repo-ops"], ["--jobs", "2"]):
+            with self.subTest(extra=extra):
+                result = self.fixture.run("test", "all", "fast", *extra, "--fresh")
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertIn(f"peer lacks {MODULE.TEST_SELECTION_CAPABILITY}", result.stderr)
+                self.assertIn(f'report "not verified on {OTHER_PLATFORMS[0]}: peer lacks', result.stderr)
+        self.assertFalse(any("receive-pack" in call["command"] for call in self.fixture.ssh_calls()))
+        plain = self.fixture.run("test", "all", "fast")
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+
+    def test_serve_validates_test_selection(self) -> None:
+        server = self.server()
+        worktree = self.fixture.root
+        accepted = {
+            ("fast",): ["fast"],
+            ("fast", "--require-capabilities"): ["fast", "--require-capabilities"],
+            ("platform", "--jobs", "4", "--step", "b-step", "--step", "a1"):
+                ["platform", "--step", "b-step", "--step", "a1", "--jobs", "4"],
+            ("all", "--step", "repo-ops", "--require-capabilities"):
+                ["all", "--require-capabilities", "--step", "repo-ops"],
+        }
+        for request, expected in accepted.items():
+            with self.subTest(request=request):
+                commands, scan_errors = server.exec_commands(worktree, ["test", *request])
+                self.assertEqual(commands, [["./assets/run-tests.sh", *expected]])
+                self.assertFalse(scan_errors)
+        refused = (
+            ("fast", "--step"),
+            ("fast", "--step", "-x"),
+            ("fast", "--step", "Bad"),
+            ("fast", "--step", "a;b"),
+            ("fast", "--jobs", "0"),
+            ("fast", "--jobs", str(MODULE.MAX_TEST_JOBS + 1)),
+            ("fast", "--jobs", "2", "--jobs", "3"),
+            ("fast", "--jobs", "+2"),
+            ("fast", "--jobs", "9" * 5000),
+            ("fast", "--step", "a" * 5000 + "-"),
+            ("fast", "--require-capabilities", "--require-capabilities"),
+            ("fast", "--report-file", "x"),
+            ("fast", "--case-report"),
+        )
+        for request in refused:
+            with self.subTest(request=request), self.assertRaises(MODULE.Refused):
+                server.exec_commands(worktree, ["test", *request])
 
     def test_server_signal_stops_owned_child_then_cleans(self) -> None:
         for signum in (signal.SIGTERM, signal.SIGHUP):
@@ -471,7 +542,8 @@ class LifecycleTests(unittest.TestCase):
                 sha = self.publish(slug)
                 server = self.server()
                 command = server.root / "assets" / "cz-audit.sh"
-                write_executable(command, f"#!/bin/sh\nmkdir -p .cz-audit\necho {signum} > .cz-audit/signal\necho $$ > .cz-audit/child.pid\nsleep 30\n")
+                write_executable(command, f"#!/bin/sh\nmkdir -p .cz-audit\necho {signum} > .cz-audit/signal\n"
+                                          "echo $$ > .cz-audit/child.tmp && mv .cz-audit/child.tmp .cz-audit/child.pid\nsleep 30\n")
                 env = {**server.environ, "PATH": str(Path(self.fixture.ssh_state["peer-host"]["bin"])) + os.pathsep + server.env["PATH"]}
                 child_pid = self.fixture.peer_worktree("peer", slug) / ".cz-audit" / "child.pid"
                 self.fixture.peer_git("peer", "config", "user.name", "Test")
@@ -489,16 +561,49 @@ class LifecycleTests(unittest.TestCase):
                         time.sleep(0.05)
                     self.assertTrue(child_pid.exists(), "owned audit child did not start")
                     pid = int(child_pid.read_text())
+                    started = {row[0]: row[3] for row in process_table()}[pid]
                     process.send_signal(signum)
                     _, errors = process.communicate(timeout=15)
                     self.assertEqual(process.returncode, 128 + signum, errors)
                     self.assert_removed(slug)
-                    state = subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True)
-                    self.assertTrue(state.returncode or state.stdout.lstrip().startswith("Z"))
+                    rows = process_table()
+                    survivors = [row for row in rows if row[1] == pid and not row[2].startswith("Z")]
+                    # POSIX never reissues a PID that names a live process group, so a reissued leader means the group is gone.
+                    reissued = any(row[0] == pid and row[3] != started for row in rows)
+                    self.assertTrue(reissued or not survivors, survivors)
                 finally:
                     if process.poll() is None:
                         process.terminate()
                         process.communicate(timeout=15)
+
+    def test_signal_while_spawning_still_stops_owned_child(self) -> None:
+        server = self.server()
+        sha = self.publish()
+        script = write_executable(self.fixture.root / "spawned.sh", "#!/bin/sh\nsleep 30\n")
+        real_popen = subprocess.Popen
+        spawned = []
+
+        def spawn(argv, *args, **kwargs):
+            process = real_popen(argv, *args, **kwargs)
+            if argv == [str(script)]:
+                spawned.append(process)
+                os.kill(os.getpid(), signal.SIGTERM)
+            return process
+
+        try:
+            with mock.patch.object(server, "exec_commands", return_value=([[str(script)]], False)), \
+                 mock.patch.object(MODULE.subprocess, "Popen", side_effect=spawn), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                result = server.run(["manual", sha, "30", "cleanup", "audit", "tracked.txt"])
+            self.assertEqual(result, 128 + signal.SIGTERM)
+            self.assertEqual(len(spawned), 1)
+            self.assertFalse(MODULE.group_alive(spawned[0].pid, server.env), "owned child survived the run")
+            self.assert_removed("manual")
+        finally:
+            for process in spawned:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=5)
 
     def test_forced_runner_shutdown_retains_unverified_worktree(self) -> None:
         server = self.server()
@@ -563,6 +668,309 @@ class LifecycleTests(unittest.TestCase):
             self.assertTrue(active.directory.exists())
             self.assertEqual(len(list((state / "runs").iterdir())), 3)
 
+    def test_symbolic_namespace_ref_is_refused_without_touching_its_target(self) -> None:
+        self.fixture.peer_git("peer", "symbolic-ref", MODULE.REF_NAMESPACE + "manual", "refs/heads/main")
+        server = self.server()
+        with self.assertRaisesRegex(MODULE.Refused, "symbolic ref"):
+            server.remove(["manual", self.fixture.head])
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(server.clean([]), 1)
+        self.assertEqual(self.fixture.peer_git("peer", "rev-parse", "refs/heads/main").stdout.strip(), self.fixture.head)
+
+
+@POSIX_ONLY
+class SymlinkedParentTests(unittest.TestCase):
+    """The peer's worktrees/ is a symlink into a private directory shared with AoE worktrees."""
+
+    def setUp(self) -> None:
+        self.addCleanup(os.umask, os.umask(0o022))
+        self.fixture = PeerFixture(self, {"peer": {}})
+        self.harden_sandbox()
+        self.home = self.fixture.peer_homes["peer"]
+        self.repo = self.fixture.peer_repo("peer")
+        self.link = self.repo / "worktrees"
+        self.target = self.home / ".local/share/agent-of-empires/worktrees/dotfiles"
+        self.target.mkdir(parents=True)
+        self.private(self.target)
+        self.link.symlink_to(self.target, target_is_directory=True)
+        self.fixture.peer_git("peer", "worktree", "add", "-q", "-b", "ordinary", str(self.link / "ordinary"))
+        self.fixture.peer_git("peer", "worktree", "add", "-q", "-b", "aoe", str(self.link / "aoe"))
+        self.fixture.peer_git("peer", "worktree", "lock", "--reason", "aoe-managed worktree", str(self.link / "aoe"))
+
+    def harden_sandbox(self) -> None:
+        unsafe = []
+        for item in self.fixture.root.resolve().parents:
+            info = item.stat()
+            if info.st_uid == os.getuid() and not info.st_mode & 0o077:
+                break
+            if info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX:
+                if info.st_uid != os.getuid():
+                    self.skipTest(f"{item} is shared and not owned by this user")
+                unsafe.append((item, stat.S_IMODE(info.st_mode)))
+        else:
+            if unsafe:
+                self.skipTest("no private user-owned ancestor bounds the test sandbox")
+        for item, mode in unsafe:
+            self.addCleanup(item.chmod, mode)
+            item.chmod(mode & ~0o022)
+
+    def private(self, directory: Path) -> Path:
+        resolved, root = directory.resolve(), self.fixture.root.resolve()
+        if root not in resolved.parents:
+            raise AssertionError(f"{directory} is outside the fixture")
+        for item in (resolved, *resolved.parents):
+            if item == root:
+                break
+            item.chmod(0o755)
+        return directory
+
+    def server(self):
+        env = {key: value for key, value in self.fixture.env.items() if not key.startswith("XDG_")}
+        env["HOME"] = str(self.home)
+        return MODULE.Serve(self.repo, env, True)
+
+    def publish(self, slug: str = "manual") -> str:
+        self.fixture.peer_git("peer", "update-ref", MODULE.REF_NAMESPACE + slug, self.fixture.head)
+        return self.fixture.head
+
+    def point_link(self, destination: Path) -> None:
+        self.link.unlink()
+        self.link.symlink_to(destination, target_is_directory=True)
+        self.addCleanup(self.restore_link)
+
+    def restore_link(self) -> None:
+        if self.link.is_symlink():
+            self.link.unlink()
+        self.link.symlink_to(self.target, target_is_directory=True)
+
+    def refs(self) -> list[str]:
+        return self.fixture.peer_git("peer", "for-each-ref", "--format=%(refname)", MODULE.REF_NAMESPACE).stdout.split()
+
+    def records(self) -> dict[str, str]:
+        listing = self.fixture.peer_git("peer", "worktree", "list", "--porcelain").stdout
+        records, current = {}, None
+        for line in listing.splitlines():
+            if line.startswith("worktree "):
+                current = line[len("worktree "):]
+                records[current] = ""
+            elif current is not None and line:
+                records[current] += line + "\n"
+        return records
+
+    def helper_records(self) -> list[str]:
+        return [path for path in self.records() if Path(path).name.startswith("peer-env-")]
+
+    def manifest(self, slug: str = "manual") -> dict:
+        return json.loads((self.fixture.peer_state("peer") / "runs" / slug / "result.json").read_text())
+
+    def assert_aoe_intact(self) -> None:
+        self.assertTrue(self.link.is_symlink())
+        self.assertEqual(Path(os.readlink(self.link)), self.target)
+        records = self.records()
+        canonical = self.target.resolve()
+        self.assertIn(str(canonical / "ordinary"), records)
+        self.assertIn("locked aoe-managed worktree", records[str(canonical / "aoe")])
+        for branch in ("ordinary", "aoe"):
+            self.assertTrue((self.target / branch / "tracked.txt").exists())
+            self.assertEqual(self.fixture.peer_git("peer", "rev-parse", f"refs/heads/{branch}").stdout.strip(), self.fixture.head)
+
+    def assert_removed(self) -> None:
+        self.assertEqual(self.refs(), [])
+        self.assertEqual(self.helper_records(), [])
+        self.assertEqual(list(self.target.glob("peer-env-*")), [])
+        self.assert_aoe_intact()
+
+    def test_client_runs_use_the_canonical_parent_and_clean_up(self) -> None:
+        for mode, code in (("ok", 0), ("exit7", 7), ("error", 1)):
+            with self.subTest(mode=mode):
+                (self.fixture.local / "stub-mode.txt").write_text(mode)
+                result = self.fixture.run("audit", "all", "tracked.txt")
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertNotIn("cleanup incomplete", result.stderr)
+                slug = self.fixture.last_slug("peer")
+                record = self.fixture.audit_record("peer", slug)
+                self.assertIn("argv=check tracked.txt", record)
+                self.assertIn(f"cwd={self.target.resolve() / ('peer-env-' + slug)}\n", record)
+                manifest = self.manifest(slug)
+                self.assertEqual((manifest["exit"], manifest["cleanup"], manifest["prepared"]), (code, "removed", True))
+                self.assert_removed()
+
+    def test_keep_then_remove_and_client_clean(self) -> None:
+        result = self.fixture.run("test", "all", "fast", "--keep-worktree")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        slug = self.fixture.last_slug("peer")
+        worktree = self.target.resolve() / f"peer-env-{slug}"
+        self.assertEqual(self.helper_records(), [str(worktree)])
+        self.assertIn("stub tests ran: fast", result.stdout)
+        self.assertEqual(self.server().remove([slug, self.fixture.head]), 0)
+        self.assert_removed()
+        self.assertEqual(self.fixture.run("audit", "all", "tracked.txt", "--keep-worktree").returncode, 0)
+        self.assertEqual(len(self.helper_records()), 1)
+        result = self.fixture.run("clean", "peer")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_removed()
+
+    def test_busy_slug_is_skipped_by_clean(self) -> None:
+        import fcntl
+
+        self.assertEqual(self.fixture.run("audit", "all", "tracked.txt", "--keep-worktree").returncode, 0)
+        slug = self.fixture.last_slug("peer")
+        server = self.server()
+        with (server.state / f"lock-{slug}").open("a+", encoding="utf-8") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(server.clean([]), 75)
+            self.assertTrue((self.target / f"peer-env-{slug}").is_dir())
+        self.assertEqual(server.clean([]), 0)
+        self.assert_removed()
+
+    def test_unverified_shutdown_retains_worktree_and_ref(self) -> None:
+        server = self.server()
+        sha = self.publish()
+
+        def stuck(command, cwd, scan_errors):
+            server.children_stopped = False
+            return 124
+
+        with mock.patch.object(server, "run_streamed", side_effect=stuck), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(server.run(["manual", sha, "1", "cleanup", "test", "fast"]), 124)
+        self.assertTrue((self.target / "peer-env-manual").is_dir())
+        self.assertEqual(self.refs(), [MODULE.REF_NAMESPACE + "manual"])
+        with self.assertRaisesRegex(MODULE.Refused, "child shutdown is unverified"):
+            server.remove(["manual", sha])
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(server.clean([]), 1)
+        self.assertTrue((self.target / "peer-env-manual").is_dir())
+        self.assert_aoe_intact()
+
+    def test_target_change_during_a_run_retains_the_original_worktree(self) -> None:
+        server = self.server()
+        sha = self.publish()
+        elsewhere = self.home / "elsewhere"
+        elsewhere.mkdir()
+        self.private(elsewhere)
+
+        def swap(command, cwd, scan_errors):
+            self.assertEqual(cwd, self.target.resolve() / "peer-env-manual")
+            self.point_link(elsewhere)
+            return 0
+
+        with mock.patch.object(server, "run_streamed", side_effect=swap), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(server.run(["manual", sha, "1", "cleanup", "audit", "tracked.txt"]), 1)
+        manifest = self.manifest()
+        self.assertIn("worktree parent changed", manifest["archive_error"])
+        self.assertIn("worktree parent changed", manifest["cleanup"])
+        self.assertTrue((self.target / "peer-env-manual").is_dir())
+        self.assertEqual(server.published_sha("manual"), sha)
+        self.restore_link()
+        self.assertEqual(server.remove(["manual", sha]), 0)
+        self.assert_removed()
+
+    def test_target_change_between_keep_and_remove_is_refused(self) -> None:
+        server = self.server()
+        sha = self.publish()
+        with mock.patch.object(server, "run_streamed", return_value=0), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(server.run(["manual", sha, "1", "keep", "audit", "tracked.txt"]), 0)
+        elsewhere = self.home / "elsewhere"
+        elsewhere.mkdir()
+        self.private(elsewhere)
+        self.point_link(elsewhere)
+        with self.assertRaisesRegex(MODULE.Refused, "worktree parent changed"):
+            server.remove(["manual", sha])
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(server.clean([]), 1)
+        self.assertTrue((self.target / "peer-env-manual").is_dir())
+        self.assertEqual(server.published_sha("manual"), sha)
+        self.restore_link()
+        self.assertEqual(server.remove(["manual", sha]), 0)
+        self.assert_removed()
+
+    def test_clean_reports_a_refless_worktree_outside_the_current_parent(self) -> None:
+        server = self.server()
+        sha = self.publish()
+        with mock.patch.object(server, "run_streamed", return_value=0), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(server.run(["manual", sha, "1", "keep", "audit", "tracked.txt"]), 0)
+        self.fixture.peer_git("peer", "update-ref", "-d", MODULE.REF_NAMESPACE + "manual", sha)
+        elsewhere = self.home / "elsewhere"
+        elsewhere.mkdir()
+        self.private(elsewhere)
+        self.point_link(elsewhere)
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(server.clean([]), 1)
+        self.assertIn("worktree parent changed", errors.getvalue())
+        self.assertTrue((self.target / "peer-env-manual").is_dir())
+        self.assertEqual(self.helper_records(), [str(self.target.resolve() / "peer-env-manual")])
+        self.restore_link()
+        self.assert_aoe_intact()
+
+    def test_escaping_and_unsafe_targets_are_refused(self) -> None:
+        server = self.server()
+        regular = self.home / "regular-file"
+        regular.write_text("x")
+        shared = self.home / "shared"
+        shared.mkdir()
+        shared.chmod(0o777)
+        group = self.home / "group"
+        (group / "child").mkdir(parents=True)
+        group.chmod(0o775)
+        (group / "child").chmod(0o755)
+        state = server.state
+        state.mkdir(parents=True)
+        self.private(state)
+        cases = {
+            "checkout or its ancestors": (self.repo, self.repo.parent, self.repo / "assets", self.repo / ".git"),
+            "registered worktree": (self.target / "ordinary",),
+            "helper state": (state,),
+            "dangling": (self.home / "missing",),
+            "does not name a directory": (regular,),
+            "unsafe worktree parent ownership or mode": (shared, group / "child"),
+        }
+        if os.getuid() != 0 and Path("/usr/share").is_dir():
+            cases["not owned by this user"] = (Path("/usr/share"),)
+        for message, destinations in cases.items():
+            for destination in destinations:
+                with self.subTest(destination=destination):
+                    self.point_link(destination)
+                    with self.assertRaisesRegex(MODULE.Refused, message):
+                        server.worktree_parent()
+                    self.restore_link()
+        sticky = self.home / "sticky"
+        (sticky / "child").mkdir(parents=True)
+        sticky.chmod(0o1777)
+        (sticky / "child").chmod(0o755)
+        self.point_link(sticky / "child")
+        self.assertEqual(server.worktree_parent(), (sticky / "child").resolve())
+
+    def test_refused_layout_removes_only_the_unused_ref(self) -> None:
+        shared = self.home / "shared"
+        shared.mkdir()
+        shared.chmod(0o777)
+        self.point_link(shared)
+        result = self.fixture.run("audit", "all", "tracked.txt")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("unsafe worktree parent ownership or mode", result.stderr)
+        self.assertNotIn("cleanup incomplete", result.stderr)
+        self.assertNotIn("argv=", self.fixture.audit_record("peer"))
+        manifest = self.manifest(self.fixture.last_slug("peer"))
+        self.assertEqual((manifest["exit"], manifest["prepared"]), (2, False))
+        self.assertEqual(manifest["cleanup"], "ref removed; no worktree was created")
+        self.assertEqual(self.refs(), [])
+        self.assertEqual(list(shared.iterdir()), [])
+        self.restore_link()
+        self.assert_aoe_intact()
+
+    def test_symlinked_leaf_retains_the_ref_and_the_link_destination(self) -> None:
+        server = self.server()
+        sha = self.publish()
+        (self.target / "peer-env-manual").symlink_to(self.target / "ordinary", target_is_directory=True)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(server.run(["manual", sha, "1", "cleanup", "audit", "tracked.txt"]), 2)
+            self.assertEqual(server.clean([]), 1)
+        self.assertIn("retaining", self.manifest()["cleanup"])
+        self.assertEqual(server.published_sha("manual"), sha)
+        self.assertTrue((self.target / "peer-env-manual").is_symlink())
+        self.assert_aoe_intact()
+
 
 @POSIX_ONLY
 class AgentPreflightTests(unittest.TestCase):
@@ -608,6 +1016,45 @@ class AgentPreflightTests(unittest.TestCase):
                 self.assertEqual(self.log.read_text().splitlines(), ["--check"])
                 if skipped:
                     self.assertEqual(env["SSH_AUTH_SOCK"], "/another/agent")
+
+    def test_agent_that_cannot_sign_is_repaired_once_and_named(self) -> None:
+        write_executable(self.helper, f"#!{sys.executable}\n"
+                         "import json, pathlib, sys\n"
+                         f"with pathlib.Path({str(self.log)!r}).open('a') as handle: handle.write(sys.argv[1] + '\\n')\n"
+                         "print(json.dumps({'socket': '/fixture/pageant.sock', 'healthy': False, 'repaired': False, "
+                         "'generation': None, 'reason': 'cannot-sign', 'detail': 'agent lists keys but could not sign'}))\n"
+                         "sys.exit(1)\n")
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            _, agent = self.preflight()
+        self.assertEqual(self.log.read_text().splitlines(), ["--check", "--ensure"])
+        self.assertEqual(agent["reason"], "cannot-sign")
+        self.assertIn("agent lists keys but could not sign", errors.getvalue())
+
+    def test_unsignable_agent_bypasses_cache_and_explains_only_auth_and_timeouts(self) -> None:
+        config = MODULE.load_config(self.fixture.env)
+        peers = MODULE.remote_peers(config)
+        def result(status, detail):
+            return MODULE.ProbeResult("auth", "auth", "linux", status, detail, None, None, 0)
+        agent = {"healthy": False, "generation": None, "reason": "cannot-sign"}
+        MODULE.save_cache(config, {peer.name: result("reachable", "cached") for peer in peers},
+                          self.fixture.env, time.time(), {"healthy": True, "generation": "old"})
+        cases = (
+            (result("auth-failed", "Permission denied (publickey)"), "auth-failed",
+             "local agent could not sign; Permission denied (publickey)"),
+            (MODULE.classify(config.peers["auth"], None, True, 3.0, 3), "auth-failed",
+             "local agent could not sign; timeout after 3.0s, outside ssh's 3s connect limit "
+             "(name lookup, proxy, authentication, or the remote command)"),
+            (result("unreachable", "No route to host"), "unreachable", "No route to host"),
+            (result("reachable", "key file"), "reachable", "key file"),
+        )
+        for probed, status, detail in cases:
+            with self.subTest(detail=detail), \
+                 mock.patch.object(MODULE, "probe_all", return_value={peer.name: probed for peer in peers}) as probe:
+                values, from_cache, _ = MODULE.resolve_probe(
+                    config, peers, self.fixture.env, fresh=False, ttl=300, connect_timeout=None, agent=agent)
+                probe.assert_called_once()
+                self.assertFalse(from_cache)
+                self.assertEqual((values["auth"].status, values["auth"].detail), (status, detail))
 
     def test_config_and_non_wsl_preflight_do_not_invoke_helper(self) -> None:
         self.stub()
@@ -656,14 +1103,16 @@ class ConfigTests(unittest.TestCase):
         self.assertIn(str(self.config_path), str(caught.exception))
         self.assertIn("docs/tooling/peer-environments.md", str(caught.exception))
 
-    def test_windows_and_via_are_rejected(self) -> None:
-        for peers in (
-            {"win": {"platform": "windows", "repo": "~/dotfiles"}},
-            {"win": {"platform": "wsl2", "repo": "~/dotfiles", "via": "wsl2"}},
-        ):
-            with self.subTest(peers=peers), self.assertRaises(MODULE.ConfigError) as caught:
-                self.load(peer_config(**peers))
-            self.assertIn(MODULE.WINDOWS_VIA_MESSAGE, str(caught.exception))
+    def test_windows_peers_are_restricted_only_and_via_is_unknown(self) -> None:
+        config = self.load(peer_config(win={"platform": "windows", "repo": "~/dotfiles"}))
+        self.assertEqual(config.peers["win"].platform, "windows")
+        self.assertFalse(config.peers["win"].allow_unrestricted)
+        with self.assertRaises(MODULE.ConfigError) as caught:
+            self.load(peer_config(win={"platform": "windows", "repo": "~/dotfiles", "allow_unrestricted": True}))
+        self.assertIn("allow_unrestricted is not available for a windows peer", str(caught.exception))
+        with self.assertRaises(MODULE.ConfigError) as caught:
+            self.load(peer_config(win={"platform": "wsl2", "repo": "~/dotfiles", "via": "wsl2"}))
+        self.assertIn("unknown key(s): via", str(caught.exception))
 
     def test_validation_errors(self) -> None:
         cases = {
@@ -709,7 +1158,11 @@ class ClassifyTests(unittest.TestCase):
 
     def test_transport_failures(self) -> None:
         self.assertEqual(self.classify(None, True).status, "unreachable")
-        self.assertIn("timeout after 3s", self.classify(None, True).detail)
+        self.assertEqual(
+            self.classify(None, True).detail,
+            "timeout after 0.5s, outside ssh's 3s connect limit "
+            "(name lookup, proxy, authentication, or the remote command)",
+        )
         refused = self.classify(completed(255, "", "ssh: connect to host 192.0.2.1 port 22: Connection refused\n"))
         self.assertEqual(refused.status, "unreachable")
         self.assertIn("Connection refused", refused.detail)
@@ -736,10 +1189,49 @@ class ClassifyTests(unittest.TestCase):
         protocol = self.classify(completed(0, identity_line(protocol="peer-env/2"), ""))
         self.assertEqual(protocol.status, "protocol-mismatch")
 
+    def test_refused_command_is_not_reported_as_a_stale_checkout(self) -> None:
+        mac = MODULE.Peer("mac", "MacHost", "macos", "~/Documents/dotfiles", None, 3, False)
+        blocked = completed(126, "", "zsh:1: operation not permitted: /Users/me/Documents/dotfiles/assets/peer-env\n")
+        denied = completed(126, "", "sh: /srv/dotfiles/assets/peer-env: Permission denied\n")
+        cases = (
+            (mac, blocked, "operation not permitted", True),
+            (self.peer, blocked, "operation not permitted", False),
+            (mac, denied, "Permission denied", False),
+            (mac, completed(126, "", ""), "no error output", False),
+        )
+        for peer, result, reason, names_switch in cases:
+            with self.subTest(platform=peer.platform, reason=reason):
+                outcome = MODULE.classify(peer, result, False, 0.2, 3)
+                self.assertEqual(outcome.status, "serve-missing")
+                self.assertIn("could not run assets/peer-env serve (exit 126)", outcome.detail)
+                self.assertIn(reason, outcome.detail)
+                self.assertNotIn("behind main", outcome.detail)
+                self.assertEqual("Allow full disk access for remote users" in outcome.detail, names_switch)
+        missing = MODULE.classify(mac, completed(127, "", "sh: peer-env: not found\n"), False, 0.2, 3)
+        self.assertIn("lacks assets/peer-env serve or is behind main", missing.detail)
+
+    def test_windows_identity_outcomes(self) -> None:
+        peer = MODULE.Peer("win", "WindowsHost", "windows", "~/dotfiles", None, 3, False)
+        shape = {"uname": "Windows", "kernel": "10.0.26100", "platform": "windows", "link_following": False}
+        tools = {"git": True, "chezmoi": True, "python3": False, "python": False, "py": True, "pwsh": True}
+        ok = MODULE.classify(peer, completed(0, identity_line(**shape, tools=tools), ""), False, 0.5, 3)
+        self.assertEqual((ok.status, ok.restricted), ("reachable", True))
+        self.assertIn("Windows 10.0.26100; git chezmoi py pwsh; links not followed", ok.detail)
+        for missing, reported in {"py": "python3", "pwsh": "pwsh"}.items():
+            with self.subTest(missing=missing):
+                lacking = MODULE.classify(
+                    peer, completed(0, identity_line(**shape, tools={**tools, missing: False}), ""), False, 0.5, 3
+                )
+                self.assertEqual(lacking.status, "tools-missing")
+                self.assertIn(reported, lacking.detail)
+        mismatch = self.classify(completed(0, identity_line(**shape, tools=tools), ""))
+        self.assertEqual(mismatch.status, "platform-mismatch")
+
     def test_platform_from_identity(self) -> None:
         self.assertEqual(MODULE.platform_from_identity("Darwin", "24.6.0"), "macos")
         self.assertEqual(MODULE.platform_from_identity("Linux", "6.6.0-microsoft-standard-WSL2"), "wsl2")
         self.assertEqual(MODULE.platform_from_identity("Linux", "6.1.0-generic"), "linux")
+        self.assertEqual(MODULE.platform_from_identity("Windows", "10.0.26100"), "windows")
         self.assertEqual(MODULE.platform_from_identity("FreeBSD", "14"), "unknown")
 
     def test_path_and_secret_validation(self) -> None:
@@ -801,9 +1293,32 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(MODULE.push_url(peer), "M4MacBook:Documents/development/dotfiles")
         self.assertEqual(argv[1], "-T")
 
+    def test_windows_peers_never_share_a_connection(self) -> None:
+        env = {"HOME": "/tmp/h", "PATH": "/usr/bin", "XDG_STATE_HOME": "/tmp/h/.local/state"}
+        peer = MODULE.Peer("win", "BigRig", "windows", "~/dotfiles", None, 3, False)
+        options = MODULE.ssh_options(peer, env)
+        self.assertIn("ControlMaster=no", options)
+        self.assertIn("ControlPath=none", options)
+        self.assertIn("ControlPersist=no", options)
+        self.assertNotIn("ControlMaster=auto", options)
+        self.assertEqual(sum(value.startswith("ControlPath=") for value in options), 1)
+
 
 @POSIX_ONLY
 class ProbeTests(unittest.TestCase):
+    def test_windows_peer_identity_is_reachable(self) -> None:
+        tools = {"git": True, "chezmoi": True, "python3": False, "python": True, "py": True, "pwsh": True}
+        line = identity_line(uname="Windows", kernel="10.0.26100", platform="windows", tools=tools, link_following=False)
+        fixture = PeerFixture(
+            self, {"win": {"mode": "scripted", "platform": "windows", "stdout": line + "\n", "exit": 0}}
+        )
+        result = fixture.run("probe", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        peer = json.loads(result.stdout)["peers"]["win"]
+        self.assertEqual((peer["status"], peer["platform"], peer["restricted"]), ("reachable", "windows", True))
+        self.assertIn("links not followed", peer["detail"])
+        self.assertTrue(fixture.ssh_calls()[0]["command"].endswith(" serve peer-env/1 identity"))
+
     def test_statuses_cache_and_exit_codes(self) -> None:
         fixture = PeerFixture(
             self,
@@ -848,7 +1363,26 @@ class ProbeTests(unittest.TestCase):
 
         self.assertEqual(fixture.run("audit", "me", "tracked.txt").returncode, 2)
 
-    def test_all_unreachable_exits_3_and_hang_is_bounded(self) -> None:
+    def test_all_unreachable_exits_3(self) -> None:
+        fixture = PeerFixture(
+            self,
+            {
+                "alpha": {"mode": "fail", "platform": OTHER_PLATFORMS[0], "stderr": "Connection refused\n"},
+                "beta": {"mode": "fail", "platform": OTHER_PLATFORMS[1], "stderr": "Operation timed out\n"},
+            },
+        )
+        result = fixture.run("probe", "--json", "--connect-timeout", "1")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["peers"]["alpha"]["status"], "unreachable")
+        self.assertEqual(payload["peers"]["beta"]["status"], "unreachable")
+        self.assertEqual(payload["peers"]["beta"]["detail"], "Operation timed out")
+        calls = fixture.ssh_calls()
+        self.assertEqual(sorted(call["host"] for call in calls), ["alpha-host", "beta-host"])
+        for call in calls:
+            self.assertIn("ConnectTimeout=1", call["argv"])
+
+    def test_hung_probe_is_killed_at_connect_timeout_plus_margin(self) -> None:
         fixture = PeerFixture(
             self,
             {
@@ -856,15 +1390,42 @@ class ProbeTests(unittest.TestCase):
                 "beta": {"mode": "hang", "platform": OTHER_PLATFORMS[1], "seconds": 20},
             },
         )
-        started = time.monotonic()
-        result = fixture.run("probe", "--json", "--connect-timeout", "1")
-        elapsed = time.monotonic() - started
+        peers = list(MODULE.load_config(fixture.env).peers.values())
+        with mock.patch.object(MODULE, "PROBE_MARGIN", 1):
+            started = time.monotonic()
+            results = MODULE.probe_all(peers, fixture.env, 1)
+            elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 8)
+        self.assertEqual(results["alpha"].status, "unreachable")
+        self.assertEqual(results["beta"].status, "unreachable")
+        self.assertGreaterEqual(results["beta"].elapsed, 2)
+        self.assertIn(f"timeout after {results['beta'].elapsed:.1f}s, outside ssh's 1s connect limit",
+                      results["beta"].detail)
+
+    def test_output_printed_before_a_hang_is_reported(self) -> None:
+        fixture = PeerFixture(
+            self,
+            {"beta": {"mode": "hang", "platform": OTHER_PLATFORMS[0], "seconds": 20,
+                      "stderr": "zsh:1: operation not permitted: peer-env\n"}},
+        )
+        peers = list(MODULE.load_config(fixture.env).peers.values())
+        with mock.patch.object(MODULE, "PROBE_MARGIN", 1):
+            result = MODULE.probe_all(peers, fixture.env, 1)["beta"]
+        self.assertEqual(result.status, "unreachable")
+        self.assertTrue(result.detail.startswith("timeout after "), result.detail)
+        self.assertTrue(result.detail.endswith("; ssh printed: zsh:1: operation not permitted: peer-env"), result.detail)
+
+    def test_refused_remote_command_reaches_probe_output(self) -> None:
+        fixture = PeerFixture(
+            self,
+            {"alpha": {"mode": "fail", "platform": OTHER_PLATFORMS[0], "exit": 126,
+                       "stderr": "sh: assets/peer-env: Operation not permitted\n"}},
+        )
+        result = fixture.run("probe", "--json")
         self.assertEqual(result.returncode, 3, result.stderr)
-        self.assertLess(elapsed, 15)
-        payload = json.loads(result.stdout)
-        self.assertEqual(payload["peers"]["beta"]["status"], "unreachable")
-        self.assertIn("timeout after 1s", payload["peers"]["beta"]["detail"])
-        self.assertEqual(payload["peers"]["alpha"]["status"], "unreachable")
+        alpha = json.loads(result.stdout)["peers"]["alpha"]
+        self.assertEqual(alpha["status"], "serve-missing")
+        self.assertIn("(exit 126): sh: assets/peer-env: Operation not permitted", alpha["detail"])
 
     def test_identity_file_is_passed_through(self) -> None:
         fixture = PeerFixture(
@@ -985,6 +1546,17 @@ class RunTests(unittest.TestCase):
         (fixture.local / "stub-mode.txt").write_text("exit7\n", encoding="utf-8")
         self.assertEqual(fixture.run("test", "alpha").returncode, 7)
 
+    def test_test_forwards_step_selection_and_jobs(self) -> None:
+        fixture = self.fixture()
+        result = fixture.run("test", "alpha", "fast", "--jobs", "2", "--step", "repo-ops", "--step", "lint")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("stub tests ran: fast --step repo-ops --step lint --jobs 2", result.stdout)
+        for bad in (["--step", "Bad"], ["--jobs", "0"], ["--jobs", "x"]):
+            with self.subTest(bad=bad):
+                refused = fixture.run("test", "alpha", "fast", *bad)
+                self.assertEqual(refused.returncode, 2, refused.stderr)
+                self.assertIn("error: argument", refused.stderr)
+
     def test_all_skips_unreachable_and_reports_unverified(self) -> None:
         fixture = self.fixture(
             beta={"mode": "fail", "platform": OTHER_PLATFORMS[1], "stderr": "Connection refused\n"},
@@ -998,6 +1570,95 @@ class RunTests(unittest.TestCase):
         nothing = fixture.run("audit", "all", "tracked.txt", "--fresh")
         self.assertEqual(nothing.returncode, 3)
         self.assertEqual(fixture.run("audit", "alpha", "tracked.txt", "--fresh").returncode, 3)
+
+    def test_concurrent_peers_overlap_and_print_whole_blocks(self) -> None:
+        self.assertEqual(MODULE.peer_mode(None), "concurrent")
+        for flags in ([], ["--concurrent"]):
+            with self.subTest(flags=flags):
+                fixture = self.fixture(beta={"mode": "restricted", "platform": OTHER_PLATFORMS[1]})
+                meeting = fixture.root / "meeting"
+                meeting.mkdir()
+                (fixture.local / "stub-mode.txt").write_text("rendezvous\n", encoding="utf-8")
+                (fixture.local / "rendezvous.txt").write_text(f"{meeting}\n", encoding="utf-8")
+                result = fixture.run("audit", "all", "tracked.txt", *flags)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("alpha: ok", result.stderr)
+                self.assertIn("beta: ok", result.stderr)
+                blocks = dict(re.findall(r"^== (\w+) ==\n(.*?)(?=^== |\Z)", result.stdout, re.M | re.S))
+                self.assertEqual(sorted(blocks), ["alpha", "beta"])
+                for name, other in (("alpha", "beta"), ("beta", "alpha")):
+                    with self.subTest(peer=name):
+                        self.assertIn(f"rendezvous home={fixture.peer_homes[name]}\n", blocks[name])
+                        self.assertIn("INFO: stub audit ok check tracked.txt", blocks[name])
+                        self.assertNotIn(str(fixture.peer_homes[other]), blocks[name])
+                        self.assertFalse(fixture.peer_worktree(name).exists())
+
+    def test_sequential_and_single_peer_runs_stream_live(self) -> None:
+        fixture = self.fixture(beta={"mode": "restricted", "platform": OTHER_PLATFORMS[1]})
+        meeting = fixture.root / "meeting"
+        meeting.mkdir()
+        (fixture.local / "stub-mode.txt").write_text("alone\n", encoding="utf-8")
+        (fixture.local / "rendezvous.txt").write_text(f"{meeting}\n", encoding="utf-8")
+        result = fixture.run("audit", "all", "tracked.txt", "--sequential")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("== ", result.stdout)
+        homes = re.findall(r"^alone home=(.*)$", result.stdout, re.M)
+        self.assertEqual(homes, [str(fixture.peer_homes["alpha"]), str(fixture.peer_homes["beta"])])
+        single = fixture.run("audit", "alpha", "tracked.txt")
+        self.assertEqual(single.returncode, 0, single.stdout + single.stderr)
+        self.assertNotIn("== ", single.stdout)
+        self.assertIn(f"alone home={fixture.peer_homes['alpha']}\n", single.stdout)
+        both = fixture.run("audit", "all", "tracked.txt", "--sequential", "--concurrent")
+        self.assertEqual(both.returncode, 2)
+        self.assertIn("not allowed with argument", both.stderr)
+
+    def test_interrupt_stops_every_concurrent_peer_and_requests_cleanup(self) -> None:
+        fixture = self.fixture(beta={"mode": "restricted", "platform": OTHER_PLATFORMS[1]})
+        (fixture.local / "stub-mode.txt").write_text("slow\n", encoding="utf-8")
+        started = time.monotonic()
+        process = subprocess.Popen(
+            [str(fixture.local / "assets" / "peer-env"), "audit", "all", "tracked.txt"],
+            cwd=fixture.local, env=fixture.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        children: list[int] = []
+        until = time.monotonic() + 30
+        while len(children) < 2 and time.monotonic() < until:
+            time.sleep(0.05)
+            children = [int(text) for name in ("alpha", "beta")
+                        for pid_file in (fixture.peer_repo(name) / "worktrees").glob("peer-env-*/.cz-audit/child.pid")
+                        if (text := pid_file.read_text(encoding="utf-8").strip())]
+        for pid in children:
+            self.addCleanup(kill_quietly, pid)
+        self.assertEqual(len(children), 2, "both peers must be running before the interrupt")
+        process.send_signal(signal.SIGINT)
+        stdout, stderr = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 130, stderr)
+        self.assertEqual(sorted(re.findall(r"^== (\w+) ==$", stdout, re.M)), ["alpha", "beta"])
+        self.assertLess(time.monotonic() - started, 25, "the interrupt must not wait for the peers' runs")
+        removes = {call["host"] for call in fixture.ssh_calls() if " remove " in call["command"]}
+        self.assertEqual(removes, {"alpha-host", "beta-host"})
+
+    def test_one_peer_failing_to_publish_does_not_skip_the_rest(self) -> None:
+        for flags in ([], ["--sequential"]):
+            with self.subTest(flags=flags):
+                fixture = self.fixture(beta={"mode": "restricted", "platform": OTHER_PLATFORMS[1]})
+                self.assertEqual(fixture.run("probe").returncode, 0)
+                fixture.ssh_state["alpha-host"].update(mode="fail", stderr="Connection refused\n")
+                write_json(fixture.state_path, fixture.ssh_state)
+                (fixture.local / "stub-mode.txt").write_text("exit7\n", encoding="utf-8")
+                result = fixture.run("audit", "all", "tracked.txt", *flags)
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertIn("alpha: Connection refused", result.stderr)
+                self.assertIn("alpha: cleanup incomplete", result.stderr)
+                self.assertIn("alpha: exit 3", result.stderr)
+                self.assertIn("beta: exit 7", result.stderr)
+                fixture.ssh_state["alpha-host"].update(mode="restricted", stderr="")
+                fixture.ssh_state["beta-host"].update(mode="fail", stderr="Connection refused\n")
+                write_json(fixture.state_path, fixture.ssh_state)
+                reordered = fixture.run("audit", "all", "tracked.txt", *flags)
+                self.assertEqual(reordered.returncode, 7, reordered.stderr)
+                self.assertIn("beta: exit 3", reordered.stderr)
 
     def test_unrestricted_peer_requires_opt_in(self) -> None:
         fixture = PeerFixture(

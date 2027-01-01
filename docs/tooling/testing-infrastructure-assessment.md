@@ -221,6 +221,16 @@ Claude review gate (~34s), GitLab pipeline guard (~25s), Claude token check
 (~17s), inventory (~12s), and remind-Beads hook (~9s). This is not the six-selector
 sample below, a hosted CI measurement, or evidence that cases may safely be cut.
 
+Current status (2026-10-13): three `fast --case-report` runs on WSL2 (CPython
+3.14.8) put the sum of step medians at 113 seconds. Two test waits shrank:
+the GitLab pipeline guard's fake API now stops in 0.04 seconds instead of 0.5
+(15.6 to 5.8 seconds per run), and the peer-env hung-probe bound is checked
+in-process with a one-second `PROBE_MARGIN` (27.5 to 18.9 seconds). The median
+sum is now 95 seconds, with the same cases and skips apart from that peer-env
+test, which is now two tests. The remaining slow cases wait on real bounds
+(tmux status redraws, step and health timeouts), run the Node contract suite,
+or build a fresh repository per test, and stay.
+
 The runner uses one sandbox per invocation, buffers output, has no per-step
 `subprocess.run` timeout, and writes its atomic report only after all steps
 finish (`assets/run-tests.py:373–478`). An unhandled launch error or hung child
@@ -229,10 +239,39 @@ though none was observed in the sample. Add bounded steps, owned process-tree
 cleanup on each OS, partial/incomplete-run reporting, and per-step homes unless
 sharing is intentional. Test the failure paths before considering parallelism.
 
-Current status (2026-10-10): POSIX steps now have a default 600-second limit,
+Current status (2026-10-13): POSIX steps have a default 600-second limit,
 per-step overrides, process-group termination, and bounded output draining.
-Native Windows step supervision and partial reports for interrupted runs remain
-open; the paragraph above describes the original assessment baseline.
+Windows steps start in their own process group, and a timeout stops the owned
+PID tree with `taskkill /T /F`; that path is exercised through WSL2 interop,
+not yet on a native Windows checkout. Each stream keeps its last 1 MiB. Under
+`--case-report` the v2 report is rewritten after every step and marks
+interrupted, crashed, and not-run steps; the default v1 report is still written
+only at the end. The paragraph above describes the original assessment baseline.
+
+Current status (2026-11-24): each step has its own home, temporary directory,
+and Git configuration, and `--jobs N` runs up to `N` steps at once while steps
+marked `serial` run alone. At `cf7c087e`, three `fast --case-report` runs at
+`--jobs 1` and three at `--jobs 4` were compared on each platform by step
+status, step outcome, and every case ID with its outcome. On macOS all six
+reports matched across 989 cases (44 steps passed, 3 skipped); wall times were
+270, 257, and 275 seconds at one job and 101, 100, and 105 seconds at four. On
+WSL2 all six matched across 987 cases (44 passed, 3 skipped); the one wall
+time recorded per mode was 169 seconds at one job and 70 seconds at four. No
+timing margin was widened and no assertion changed. On that evidence `fast`
+now defaults to the CPU count capped at 4. The other suites keep one job
+because they have no such comparison, and native Windows has none either.
+
+Current status (2026-12-06): native Windows now has the same comparison. At
+`c145e240`, on a 32-CPU Windows 11 host with CPython 3.15.2, three
+`fast --case-report` runs at `--jobs 1` and three at `--jobs 4` went through
+`assets/run-tests.ps1` on a clean tree. All six reports matched by step status,
+step outcome, and every case ID with its outcome: 37 steps passed and 10
+skipped because they require another platform, across 861 cases (704 passed,
+157 skipped). Wall times were 457,
+458, and 460 seconds at one job and 193, 178, and 174 seconds at four (medians
+458 and 178). No step was marked `serial`, no timing margin was widened, and no
+assertion changed. The Windows default therefore stays at the CPU count capped
+at 4.
 
 Platform routing also has concrete mismatches: WSL-gated
 `WindowsShellSmokeTests` in `tests/test_windows_shell.py:87` is selected through

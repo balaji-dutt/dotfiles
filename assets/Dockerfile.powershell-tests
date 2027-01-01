@@ -1,0 +1,10 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0
+LABEL image_retention=retain
+# The arm64 SDK image ships an x86-64 executable at $PSHOME/pwsh.
+RUN pwsh -NoLogo -NoProfile -NonInteractive -Command \
+    '$ErrorActionPreference = "Stop"; ln -sf /usr/share/powershell/pwsh "$PSHOME/pwsh"; & "$PSHOME/pwsh" -NoProfile -Command "exit 0"; exit $LASTEXITCODE'
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git python3 \
+    && rm -rf /var/lib/apt/lists/*
+RUN pwsh -NoLogo -NoProfile -NonInteractive -Command \
+    '$ErrorActionPreference = "Stop"; Install-Module -Name Pester -RequiredVersion 5.7.1 -Repository PSGallery -Scope AllUsers -Force; Import-Module Pester -RequiredVersion 5.7.1; Get-Command git, python3, bash -ErrorAction Stop | Out-Null'

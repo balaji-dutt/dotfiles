@@ -10,7 +10,7 @@ import subprocess
 import unittest
 
 from tests.support.fixtures import isolated_environment, write_executable
-from tests.test_chezmoi_lifecycle_render import render_template
+from tests.support.chezmoi_render import render_template
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -116,6 +116,8 @@ class BashStartupTests(ShellStartupHarness):
         self.assertEqual(result.stderr, "")
 
     def test_wsl_interactive_environment_and_missing_pageant_tools_are_safe(self) -> None:
+        for key in ("PLANNOTATOR_REMOTE", "SSH_TTY", "SSH_CONNECTION"):
+            self.fixture.env.pop(key, None)
         calls = self.fixture.root / "calls.log"
         write_executable(
             self.fixture.fake_bin / "direnv",
@@ -125,7 +127,7 @@ class BashStartupTests(ShellStartupHarness):
         write_executable(self.fixture.fake_bin / "visudo", "#!/bin/sh\nexit 0\n")
         bashrc = self.write_home(".bashrc", render_template("dot_bashrc.tmpl", "wsl2"))
         result = self.run_bash(
-            f'source "{bashrc}"; printf "%s\\n" "$LANG|$EDITOR|$SSH_AUTH_SOCK|$PLANNOTATOR_REMOTE"',
+            f'source "{bashrc}"; printf "%s\\n" "$LANG|$EDITOR|$SSH_AUTH_SOCK|${{PLANNOTATOR_REMOTE-unset}}"',
             interactive=True,
             env_updates={"TERM": "dumb"},
         )
@@ -135,7 +137,7 @@ class BashStartupTests(ShellStartupHarness):
         self.assertEqual(values[0], "en_GB.UTF-8")
         self.assertNotEqual(values[1], "")
         self.assertEqual(values[2], "/tmp/wsl2-ssh-agent/ssh-agent.sock")
-        self.assertEqual(values[3], "1")
+        self.assertEqual(values[3], "unset")
         self.assertEqual(calls.read_text(encoding="utf-8"), "direnv:hook bash\n")
 
     def test_mise_shims_are_prepended_once(self) -> None:
@@ -334,7 +336,12 @@ class FixtureInteractiveStartupTests(ShellStartupHarness):
             "WSL_DISTRO_NAME": "FixtureDistro",
         }
 
-    def run_startup(self, shell: str, command: str) -> subprocess.CompletedProcess[str]:
+    def run_startup(
+        self, shell: str, command: str, *, env_updates: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        env = self.startup_env()
+        if env_updates:
+            env.update(env_updates)
         if shell == BASH:
             arguments = [shell, "--noprofile", "-ic", command]
         else:
@@ -342,7 +349,7 @@ class FixtureInteractiveStartupTests(ShellStartupHarness):
         return subprocess.run(
             arguments,
             cwd=self.fixture.root,
-            env=self.startup_env(),
+            env=env,
             capture_output=True,
             text=True,
             timeout=8,
@@ -355,6 +362,60 @@ class FixtureInteractiveStartupTests(ShellStartupHarness):
             "#!/bin/sh\n"
             'printf "direnv:%s\\n" "$*" >> "$STARTUP_LOG"\n',
         )
+
+    def check_plannotator_remote_overrides(self, shell: str) -> None:
+        self.install_direnv()
+        self.write_home(".config/dotfiles/versions/plannotator", "0.28.23\n")
+        command = (
+            'printf "remote:%s|%s|%s|%s\\n" "${PLANNOTATOR_REMOTE+x}" '
+            '"${PLANNOTATOR_REMOTE-}" "$PLANNOTATOR_PORT" "$PLANNOTATOR_PORTS_CLAUDE"'
+        )
+        for platform in ("wsl2", "macos"):
+            if shell == BASH:
+                self.write_home(".bashrc", render_template("dot_bashrc.tmpl", platform))
+            else:
+                self.write_home(".zshrc", render_template("dot_zshrc.tmpl", platform))
+                self.write_home(
+                    ".local/share/zsh/30-opencode-env.zsh",
+                    render_template("dot_local/share/zsh/30-opencode-env.zsh.tmpl", platform),
+                )
+            for source in ("inherited", "env-file"):
+                for value in (None, "", "1", "0", "true", "false"):
+                    with self.subTest(platform=platform, source=source, value=value):
+                        env_updates = {}
+                        env_file = ""
+                        if value is not None:
+                            if source == "inherited":
+                                env_updates["PLANNOTATOR_REMOTE"] = value
+                            else:
+                                env_file = f"PLANNOTATOR_REMOTE={shlex.quote(value)}\n"
+                        self.write_home(".config/opencode/opencode.env", env_file)
+                        result = self.run_startup(shell, command, env_updates=env_updates)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        presence = "" if value is None else "x"
+                        self.assertEqual(
+                            result.stdout,
+                            f"remote:{presence}|{value or ''}|8999|9014-9019\n",
+                        )
+            self.write_home(".config/opencode/opencode.env", "")
+            with self.subTest(platform=platform, source="ssh-environment"):
+                result = self.run_startup(
+                    shell, command,
+                    env_updates={
+                        "SSH_TTY": "/dev/pts/fixture",
+                        "SSH_CONNECTION": "192.0.2.1 12345 192.0.2.2 22",
+                    },
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "remote:||8999|9014-9019\n")
+
+    @unittest.skipUnless(BASH, "bash is required")
+    def test_bash_preserves_plannotator_remote_overrides(self) -> None:
+        self.check_plannotator_remote_overrides(BASH)
+
+    @unittest.skipUnless(ZSH, "zsh is required")
+    def test_zsh_preserves_plannotator_remote_overrides(self) -> None:
+        self.check_plannotator_remote_overrides(ZSH)
 
     @unittest.skipUnless(BASH, "bash is required")
     def test_bash_discovers_rc_and_loads_synthetic_environment(self) -> None:
@@ -375,13 +436,13 @@ class FixtureInteractiveStartupTests(ShellStartupHarness):
         result = self.run_startup(
             BASH,
             'printf "startup:%s|%s|%s|%s\\n" '
-            '"$SYNTHETIC_STARTUP_VALUE" "$PLANNOTATOR_REMOTE" '
+            '"$SYNTHETIC_STARTUP_VALUE" "${PLANNOTATOR_REMOTE-unset}" '
             '"$LANG" "$SSH_AUTH_SOCK"',
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(
-            "startup:bash-fixture|1|en_GB.UTF-8|/tmp/wsl2-ssh-agent/ssh-agent.sock\n",
+            "startup:bash-fixture|unset|en_GB.UTF-8|/tmp/wsl2-ssh-agent/ssh-agent.sock\n",
             result.stdout,
         )
         self.assertEqual(
@@ -417,12 +478,12 @@ class FixtureInteractiveStartupTests(ShellStartupHarness):
 
         result = self.run_startup(
             ZSH,
-            'print -r -- "startup:$SYNTHETIC_STARTUP_VALUE|$PLANNOTATOR_REMOTE|$LANG|$HISTFILE"',
+            'print -r -- "startup:$SYNTHETIC_STARTUP_VALUE|${PLANNOTATOR_REMOTE-unset}|$LANG|$HISTFILE"',
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(
-            f"startup:zsh-fixture|1|en_GB.UTF-8|{self.fixture.home}/.debianwsl2_zsh_history\n",
+            f"startup:zsh-fixture|unset|en_GB.UTF-8|{self.fixture.home}/.debianwsl2_zsh_history\n",
             result.stdout,
         )
         self.assertEqual(
@@ -636,6 +697,144 @@ exit 0
         self.assertEqual(values[1], f"{self.fixture.fake_bin}/code --wait")
         self.assertEqual(values[2], values[1])
         self.assertEqual(values[3], "en_GB.UTF-8")
+
+
+@unittest.skipUnless(ZSH and shutil.which("chezmoi") and shutil.which("jq"), "Zsh, chezmoi, and jq are required")
+class OneDriveWrapperTests(ShellStartupHarness):
+    LAST_RUN = "26.213.1101"
+    STALE_CAMPAIGN = "26163.0823.0004"
+    CASK_BUILD = "26.228.1122.0003"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.calls = self.fixture.root / "calls"
+        self.calls.touch()
+        log = f"printf '%s %s\\n' \"${{0##*/}}\" \"$*\" >> {shlex.quote(str(self.calls))}\n"
+        self.brew = write_executable(
+            self.fixture.fake_bin / "brew",
+            "#!/bin/sh\n" + log
+            + 'case "$1" in\n'
+            '  list) exit "${FAKE_LIST_RC:-0}" ;;\n'
+            '  info) [ -n "$FAKE_CASK_BUILD" ] || exit 1\n'
+            '        printf \'{"casks":[{"version":"%s"}]}\\n\' "$FAKE_CASK_BUILD" ;;\n'
+            '  *) exit "${FAKE_BREW_RC:-0}" ;;\n'
+            "esac\n",
+        )
+        write_executable(
+            self.fixture.fake_bin / "defaults",
+            '#!/bin/sh\n[ -n "$FAKE_CAMPAIGN" ] || exit 1\nprintf \'%s\\n\' "$FAKE_CAMPAIGN"\n',
+        )
+        write_executable(self.fixture.fake_bin / "curl", "#!/bin/sh\n" + log + "printf 404\n")
+        for name in ("sudo", "installer", "osascript", "open"):
+            write_executable(self.fixture.fake_bin / name, "#!/bin/sh\n" + log + "exit 97\n")
+        self.fragment = self.write_home(
+            "65-package-wrappers.zsh",
+            self.render_with_path("dot_local/share/zsh/65-package-wrappers.zsh.tmpl", "macos"),
+        )
+        self.write_home(f"Library/Caches/OneDrive/qmlcache_{self.LAST_RUN}", "")
+
+    def run_wrapper(
+        self,
+        script: str,
+        *,
+        installed: str = "26228.1122.0003",
+        **env: str,
+    ) -> subprocess.CompletedProcess[str]:
+        installed_body = f"print -r -- {installed}" if installed else "return 1"
+        settings = {"FAKE_CAMPAIGN": self.STALE_CAMPAIGN, "FAKE_CASK_BUILD": self.CASK_BUILD}
+        result = self.run_zsh(
+            "_resolve_preferred_command_path() { return 1; }; "
+            f"source {shlex.quote(str(self.fragment))}; "
+            f"DOTFILES_REPO={shlex.quote(str(self.fixture.root / 'dotfiles'))}; "
+            f"_onedrive_installed_build() {{ {installed_body}; }}; "
+            'update_brewfiles() { return "${FAKE_BREWFILE_RC:-0}"; }; '
+            + script,
+            env_updates={**settings, "ORIGINAL_BREW": str(self.brew), **env},
+        )
+        for forbidden in ("sudo", "installer"):
+            self.assertFalse(
+                [call for call in self.call_log() if call.split()[0] == forbidden], self.call_log()
+            )
+        return result
+
+    def call_log(self) -> list[str]:
+        return self.calls.read_text(encoding="utf-8").splitlines()
+
+    def assert_repair_requests(self, build: str, script: str = "onedrive_repair", **env: str) -> None:
+        result = self.run_wrapper(script, **env)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(f"/Mac/Installers/{build}/universal/OneDrive.pkg returned HTTP 404", result.stderr)
+
+    def assert_repair_refuses(self, **env: str) -> None:
+        result = self.run_wrapper("onedrive_repair", **env)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("could not determine which build to reinstall", result.stderr)
+        self.assertFalse([call for call in self.call_log() if call.startswith("curl ")])
+
+    def test_repair_uses_cask_build_when_preference_is_stale(self) -> None:
+        self.assert_repair_requests(self.CASK_BUILD)
+
+    def test_repair_accepts_cask_build_equal_to_last_run(self) -> None:
+        self.assert_repair_requests("26.213.1101.0009", FAKE_CASK_BUILD="26.213.1101.0009")
+
+    def test_repair_prefers_matching_preference(self) -> None:
+        self.assert_repair_requests("26.213.1101.0009", FAKE_CAMPAIGN="26213.1101.0009")
+
+    def test_repair_refuses_older_cask_build(self) -> None:
+        self.assert_repair_refuses(FAKE_CASK_BUILD="26.212.1029.0001")
+
+    def test_repair_refuses_when_cask_lookup_fails(self) -> None:
+        self.assert_repair_refuses(FAKE_CASK_BUILD="")
+
+    def test_repair_explicit_build_takes_precedence(self) -> None:
+        self.assert_repair_requests(
+            "26.145.0728.0010", "onedrive_repair 26145.0728.0010", FAKE_CAMPAIGN="26213.1101.0009"
+        )
+        self.assertFalse([call for call in self.call_log() if call.startswith("brew ")])
+
+    def test_guard_warns_about_rollback_without_blaming_a_cask(self) -> None:
+        result = self.run_wrapper("_onedrive_downgrade_guard", installed="26.139.0720")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("26.139.0720 is installed, but 26.213.1101 last ran", result.stderr)
+        self.assertIn("onedrive_repair", result.stderr)
+        self.assertNotIn("office", result.stderr.lower())
+
+    def test_guard_is_silent_for_current_build(self) -> None:
+        result = self.run_wrapper("_onedrive_downgrade_guard")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+    def test_guard_warns_when_recorded_app_is_missing(self) -> None:
+        result = self.run_wrapper("_onedrive_downgrade_guard", installed="")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("OneDrive.app is missing", result.stderr)
+        self.assertIn("onedrive_repair", result.stderr)
+
+    def test_guard_is_silent_when_app_and_cask_are_absent(self) -> None:
+        result = self.run_wrapper("_onedrive_downgrade_guard", installed="", FAKE_LIST_RC="1")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.assertIn("brew list --cask --versions onedrive", self.call_log())
+
+    def test_brew_cu_runs_guard_and_preserves_exit_code(self) -> None:
+        for code in (0, 23):
+            with self.subTest(code=code):
+                result = self.run_wrapper(
+                    "brew cu --include-mas -a", installed="", FAKE_BREW_RC=str(code)
+                )
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertIn("OneDrive.app is missing", result.stderr)
+                self.assertIn("brew cu --include-mas -a", self.call_log())
+
+    def test_brew_install_returns_its_own_exit_code(self) -> None:
+        cases = (
+            ("brew failure", {"FAKE_BREW_RC": "23"}, 23),
+            ("success with guard warning", {}, 0),
+            ("manifest failure", {"FAKE_BREWFILE_RC": "9"}, 9),
+        )
+        for name, env, expected in cases:
+            with self.subTest(name):
+                result = self.run_wrapper("brew install --cask fixture", installed="", **env)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertIn("OneDrive.app is missing", result.stderr)
 
 
 if __name__ == "__main__":

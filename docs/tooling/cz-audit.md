@@ -72,12 +72,20 @@ and bounded by its connect timeout, so the reminder costs at most a few
 seconds per task.
 
 The reminder is silent when `~/.config/dotfiles/peer-envs.json` does not exist,
-when `assets/peer-env` or `python3` is missing, when the path is a Markdown
-file, a `.ps1`, or under `docs/`, `private_Library/`, or `AppData/`, or when
-`CZ_AUDIT_PEER_ENV=0`. `CZ_AUDIT_PEER_ENV_CMD=<path>` substitutes another
-helper for tests. A probe failure never changes the audit's exit code. The
-PowerShell entrypoint does not print the reminder; native Windows is not a
-peer-env client. See `docs/tooling/peer-environments.md`.
+when `assets/peer-env` is missing or no working Python is found (`python3`,
+`python`, then `py -3`, each run before it is accepted), when the path is a
+Markdown file or under `docs/` or `private_Library/`, or when
+`CZ_AUDIT_PEER_ENV=0`. A `.ps1`, a `.ps1.tmpl`, or a path under `AppData/`
+gets a reminder only when the probe lists a `windows` peer, since no other
+peer verifies those files. `CZ_AUDIT_PEER_ENV_CMD=<path>` substitutes another
+helper for tests. A probe failure never changes the audit's exit code.
+PowerShell prints equivalent reminders after successful `check`, using a
+bounded working-Python 3.10+ probe and quoted executable PowerShell commands
+such as `& '<python.exe>' './assets/peer-env' test all fast`. On Windows it uses
+`%USERPROFILE%\.config\dotfiles\peer-envs.json`; unavailable Python or malformed
+probe output produces the nonblocking `peer-env probe failed` statement.
+The `python3`-missing silence above applies to the shell entrypoint only.
+See `docs/tooling/peer-environments.md` for native OpenSSH and agent prerequisites.
 
 ### Ansible task files and playbooks
 
@@ -153,6 +161,12 @@ The POSIX wrapper chooses a PowerShell parser in this order:
 2. on WSL only, `pwsh.exe` from `PATH` or the standard PowerShell 7 host path;
 3. Docker or Podman with `local/powershell-audit:lts`.
 
+Each WSL host candidate must pass a launch probe bounded by `timeout 10`.
+If `timeout` is missing or the host cannot execute (including in an sshd session
+without working Windows interop), the wrapper reports `INFO:` and uses the
+container fallback. Once a parser is selected, a real syntax failure remains
+blocking; it does not trigger another parser attempt.
+
 Templates are rendered by the current, worktree-aware `chezmoi` invocation.
 The rendered or raw source is then sent to `Parser.ParseInput` over stdin. No
 Linux or worktree path is passed to Windows PowerShell or a container, avoiding
@@ -191,14 +205,15 @@ If local tooling is unavailable, `cz-audit` can use containerized fallbacks wher
 - ShellCheck uses `koalaman/shellcheck:stable`. Docker/Podman may pull this
   public image on demand; it is not a retained local derivative.
 - PowerShell parsing uses `local/powershell-audit:lts`, built from
-  `assets/Dockerfile.powershell-audit` and
-  `mcr.microsoft.com/powershell:lts-ubuntu-22.04`.
+  `assets/Dockerfile.powershell-audit` and the multi-arch
+  `mcr.microsoft.com/dotnet/sdk:10.0`, which bundles PowerShell 7.6.
 - Ansible syntax and lint use `local/ansible-syntax:repo`, built from
   `assets/Dockerfile.ansible-syntax` with the repository root as build context.
 
 The audit scripts inspect each local image before fallback use and build it when
-absent. They emit `INFO:` before a build because it can pull a base image or
-dependencies. A build failure follows the requesting check's enforcement:
+absent; they do not rebuild an existing image after its Dockerfile changes. They
+emit `INFO:` before a build because it can pull a base image or dependencies. A
+build failure follows the requesting check's enforcement:
 PowerShell parsing and Ansible syntax fail; ansible-lint alone remains advisory
 unless strict mode is enabled.
 
@@ -208,9 +223,15 @@ Dockerfile changes, and it builds only when Docker is available. It does not run
 when `cz-audit` starts, does not support Podman, and is not required for audit
 correctness because the audit now builds a missing image lazily.
 
-Both local Dockerfiles set `image_retention=retain`. Repository cleanup tooling
+The audit Dockerfiles set `image_retention=retain`. Repository cleanup tooling
 uses that label to preserve the images; Docker and Podman do not prevent manual
 deletion based on the label.
+
+The optional `local/powershell-tests:lts` image is separate test infrastructure,
+not an audit fallback. Its explicit build and fixture capability contract are
+documented in [the test runner guide](test-runner.md#optional-powershell-fixture-containers).
+Test runs never provision either PowerShell image; audit fallback provisioning
+remains as described above.
 
 ## Worktree Workflow
 

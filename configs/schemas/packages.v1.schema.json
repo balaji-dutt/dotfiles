@@ -10,9 +10,10 @@
     "versions": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["aoe", "gh", "glab", "lazydocker", "openusage"],
+      "required": ["aoe", "eza", "gh", "glab", "lazydocker", "openusage"],
       "properties": {
         "aoe": {"$ref": "#/$defs/version"},
+        "eza": {"$ref": "#/$defs/version"},
         "gh": {"$ref": "#/$defs/version"},
         "glab": {"$ref": "#/$defs/version"},
         "lazydocker": {"$ref": "#/$defs/version"},

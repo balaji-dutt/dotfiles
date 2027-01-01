@@ -445,6 +445,21 @@ require_ssh_agent() {
   esac
 }
 
+# dolt reports a broken ref in its git mirror of the remote as a credentials problem.
+require_intact_remote_mirror() {
+  local mirror err rc reason
+  have git || return 0
+  for mirror in .beads/dolt/"${DB}"/.dolt/git-remote-cache/*/repo.git; do
+    [[ -d "$mirror" ]] || continue
+    rc=0
+    err="$(LC_ALL=C git --git-dir "$mirror" for-each-ref --format='%(refname)' 2>&1 >/dev/null)" || rc=$?
+    if [[ "$rc" -ne 0 || "$err" == *"broken ref"* ]]; then
+      reason="${err%%$'\n'*}"
+      die "git cannot read the refs in dolt's mirror of the sync remote (${mirror}): ${reason:-git exited $rc}. Ignore dolt's credential hints; the mirror is derived state. Move it aside and re-pull: docs/beads.md 'Remote mirror has a broken ref'."
+    fi
+  done
+}
+
 # The private sync remote URL. Never echo it unredacted - the repo is public.
 # Falls through to BD_SYNC_REMOTE when the file is absent OR lacks the key,
 # matching the two documented ways of providing the URL (docs/beads.md).
@@ -534,21 +549,35 @@ print(value or sys.argv[2])
 PY
 }
 
-snapshot_root_and_machine() {
-  local root="${BD_SNAPSHOT_ROOT:-}" platform host distro machine
-  host="$(normalize_snapshot_component "$(hostname 2>/dev/null || true)" host)"
+macos_local_host_name() {
+  local scutil_bin name
+  scutil_bin="$(type -P scutil || true)"
+  [[ -n "$scutil_bin" ]] || scutil_bin=/usr/sbin/scutil
+  [[ -x "$scutil_bin" ]] || return 1
+  name="$("$scutil_bin" --get LocalHostName 2>/dev/null)" || return 1
+  [[ -n "$name" ]] || return 1
+  printf '%s\n' "$name"
+}
 
-  if [[ -n "${WSL_DISTRO_NAME:-}" ]] || { [[ -r /proc/version ]] && command grep -qi microsoft /proc/version; }; then
-    platform=wsl
-    [[ -n "$root" ]] || root=/mnt/devdrive
-    distro="$(normalize_snapshot_component "${WSL_DISTRO_NAME:-wsl}" wsl)"
-    machine="${host}-${distro}"
-  elif [[ "$(uname -s 2>/dev/null || true)" == Darwin ]]; then
+snapshot_root_and_machine() {
+  local root="${BD_SNAPSHOT_ROOT:-}" platform host distro machine raw_host
+
+  # macOS `hostname` follows DHCP, Tailscale, and mDNS; LocalHostName does not.
+  if [[ "$(uname -s 2>/dev/null || true)" == Darwin ]]; then
     platform=macos
     [[ -n "$root" ]] || root=/Volumes/devdrive
+    raw_host="$(macos_local_host_name || hostname 2>/dev/null || true)"
+    host="$(normalize_snapshot_component "$raw_host" host)"
     machine="${host}-${platform}"
+  elif [[ -n "${WSL_DISTRO_NAME:-}" ]] || { [[ -r /proc/version ]] && command grep -qi microsoft /proc/version; }; then
+    platform=wsl
+    [[ -n "$root" ]] || root=/mnt/devdrive
+    host="$(normalize_snapshot_component "$(hostname 2>/dev/null || true)" host)"
+    distro="$(normalize_snapshot_component "${WSL_DISTRO_NAME:-wsl}" wsl)"
+    machine="${host}-${distro}"
   else
     platform=linux
+    host="$(normalize_snapshot_component "$(hostname 2>/dev/null || true)" host)"
     machine="${host}-${platform}"
   fi
 
@@ -853,6 +882,7 @@ report_pull_conflicts() {
 cmd_pull() {
   require_reconciled_bd_version
   require_ssh_agent
+  require_intact_remote_mirror
   sync_boundary_snapshot forced
   restart_server
 
@@ -895,6 +925,7 @@ cmd_push() {
   [[ -n "$remote" ]] || die "no Dolt remote configured; refusing push; see docs/beads.md"
   require_reconciled_bd_version
   require_ssh_agent
+  require_intact_remote_mirror
 
   if [[ "$DO_BACKUP" -eq 1 ]]; then
     sync_boundary_snapshot forced
@@ -937,8 +968,12 @@ cmd_init() {
 
   local db_prefix="${PREFIX_OVERRIDE:-$DB}"
 
+  local pinned_port guard_port
+  pinned_port="$(sed -n 's/^dolt\.port:[[:space:]]*\([0-9][0-9]*\).*/\1/p' .beads/config.local.yaml 2>/dev/null | head -n 1 || true)"
+  guard_port="${BEADS_DOLT_SERVER_PORT:-$pinned_port}"
+
   if [[ "$DRY_RUN" -eq 1 ]]; then
-    info "[dry-run] would: bd dolt stop; assert BEADS_DOLT_SERVER_PORT (if set) has no other listener"
+    info "[dry-run] would: bd dolt stop; assert the pinned port (BEADS_DOLT_SERVER_PORT or dolt.port, if set) has no other listener"
     info "[dry-run] would: bd init --server --non-interactive --skip-agents --skip-hooks --prefix ${db_prefix}"
     info "[dry-run] would: assert new server serves the database init just created (project id match)"
     info "[dry-run] would: replace any auto-derived dolt remote with the private sync remote"
@@ -947,14 +982,13 @@ cmd_init() {
     return 0
   fi
 
-  # Trap 1: wrong-server attach. direnv exports a per-checkout port, WSL2
-  # distros share 127.0.0.1, and bd init happily adopts whatever answers on
-  # the advertised port (2026-08-01: that stamped a live database with a
-  # scratch project identity). Stop this checkout's server, then refuse to
-  # continue if the port still has a listener - it belongs to someone else.
+  # Trap 1: wrong-server attach. WSL2 pins a per-checkout port, WSL2 distros
+  # share 127.0.0.1, and bd init happily adopts whatever answers on that
+  # port. Stop this checkout's server, then refuse to continue if the port
+  # still has a listener - it belongs to someone else.
   "$BD_EXE" dolt stop >/dev/null 2>&1 || true
-  if [[ -n "${BEADS_DOLT_SERVER_PORT:-}" ]] && port_in_use "$BEADS_DOLT_SERVER_PORT"; then
-    die "port ${BEADS_DOLT_SERVER_PORT} still has a listener after 'bd dolt stop'; another checkout or distro owns it. Stop that server or unset BEADS_DOLT_SERVER_PORT."
+  if [[ -n "$guard_port" ]] && port_in_use "$guard_port"; then
+    die "port ${guard_port} still has a listener after 'bd dolt stop'; another checkout or distro owns it. Stop that server, or change BEADS_DOLT_SERVER_PORT / dolt.port in .beads/config.local.yaml."
   fi
   # Never trust an inherited data-dir override from another checkout's direnv.
   export BEADS_DOLT_CLI_DIR="$ROOT/.beads/dolt"
@@ -969,8 +1003,12 @@ cmd_init() {
   # failure mode is a checkout left with its origin renamed.
   trap restore_init_holds EXIT
   trap 'restore_init_holds; exit 130' INT
+  # Without the pin, bd init's OS-assigned port can stick as listener.port.
   if [[ -f .beads/config.local.yaml ]]; then
     mv .beads/config.local.yaml .beads/config.local.yaml.init-hold
+    if [[ -n "$pinned_port" ]]; then
+      printf 'dolt.port: %s\n' "$pinned_port" > .beads/config.local.yaml
+    fi
   fi
   if git remote get-url origin >/dev/null 2>&1; then
     git remote get-url beads-init-hold >/dev/null 2>&1 &&

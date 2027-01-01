@@ -4,9 +4,13 @@
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import os
+import platform as python_platform
+import queue
 import re
+import selectors
 import signal
 import shutil
 import subprocess
@@ -17,20 +21,35 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from string import Formatter
+from typing import Callable
 
 
 SUITES = ("fast", "integration", "render", "provenance", "platform")
-SCHEMA_REF = "./schemas/test-suites.v1.schema.json"
+SCHEMA_REF = "./schemas/test-suites.v2.schema.json"
+SCHEMA_VERSION = 2
 PLATFORMS = ("linux", "macos", "windows", "wsl2")
+STEP_KEYS = {"argv", "covers", "id", "platforms", "requires", "serial", "suites", "timeout_seconds"}
 STEP_PLACEHOLDERS = {"python", "repo"}
 DEFAULT_STEP_TIMEOUT_SECONDS = 600
+SANDBOX_MARKER = "DOTFILES_TEST_SANDBOX"
 STEP_STOP_GRACE_SECONDS = 1
+CANCEL_POLL_SECONDS = 0.1
+FAST_SUITE_JOB_LIMIT = 4
+CASE_REPORT_ADAPTER = Path(__file__).resolve().parent / "unittest-case-report.py"
+STEP_OUTPUT_LIMIT_BYTES = 1024 * 1024
+WINDOWS_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+WINDOWS_TASKKILL_TIMEOUT_SECONDS = 10
+WINDOWS_TASKKILL_NOT_FOUND = 128
+WINDOWS_NTSTATUS_ERROR = 0xC0000000
+IS_WINDOWS = os.name == "nt"
+WORKER_STOP_SECONDS = 15 if IS_WINDOWS else 5
 ID_PATTERN = re.compile(r"^[a-z0-9]+(?:[a-z0-9-]*[a-z0-9])?$")
 PASSTHROUGH_ENV = {
     "COMSPEC",
     "DEVCONTAINER_SMOKE",
     "DEVCONTAINER_SMOKE_ARTIFACTS",
     "DEVCONTAINER_SMOKE_TIMEOUT_SECONDS",
+    "DOTFILES_REVIEW_LOOP_V2_PREPARED_PACKAGE",
     "LANG",
     "LC_ALL",
     "LC_CTYPE",
@@ -40,6 +59,7 @@ PASSTHROUGH_ENV = {
     "PATHEXT",
     "PROCESSOR_ARCHITECTURE",
     "PROCESSOR_IDENTIFIER",
+    "PROGRAMFILES",
     "SYSTEMDRIVE",
     "SYSTEMROOT",
     "TERM",
@@ -70,6 +90,7 @@ class Step:
     platforms: tuple[str, ...]
     requires: tuple[str, ...]
     timeout_seconds: int = DEFAULT_STEP_TIMEOUT_SECONDS
+    serial: bool = False
 
 
 @dataclass(frozen=True)
@@ -84,15 +105,23 @@ class StepResult:
     status: str
     reason: str | None
     exit_code: int | None
+    outcome: str = ""
+    duration_seconds: float | None = None
+    termination: dict[str, object] | None = None
+    case_report: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
 class RunResult:
     platform: str
     steps: tuple[StepResult, ...]
+    state: str = "complete"
+    forced_exit_code: int | None = None
 
     @property
     def exit_code(self) -> int:
+        if self.forced_exit_code is not None:
+            return self.forced_exit_code
         return 1 if any(result.status == "fail" for result in self.steps) else 0
 
 
@@ -131,8 +160,8 @@ def load_registry(repo_root: Path, registry_path: Path) -> Registry:
         raise ConfigurationError("registry root must be an object")
     if payload.get("$schema") != SCHEMA_REF:
         raise ConfigurationError(f"$schema must be {SCHEMA_REF!r}")
-    if payload.get("schema_version") != 1:
-        raise ConfigurationError("schema_version must be 1")
+    if payload.get("schema_version") != SCHEMA_VERSION:
+        raise ConfigurationError(f"schema_version must be {SCHEMA_VERSION}")
 
     raw_capabilities = payload.get("capabilities")
     if not isinstance(raw_capabilities, dict):
@@ -194,6 +223,11 @@ def load_registry(repo_root: Path, registry_path: Path) -> Registry:
             raise ConfigurationError(f"{label}.id must sort after {previous_id!r}")
         previous_id = step_id
         seen_ids.add(step_id)
+        unknown_keys = set(raw) - STEP_KEYS
+        if unknown_keys:
+            raise ConfigurationError(
+                f"{label} has unsupported key(s): {', '.join(sorted(map(str, unknown_keys)))}"
+            )
 
         suites = _string_list(raw.get("suites"), f"{label}.suites")
         invalid_suites = set(suites) - set(SUITES)
@@ -228,7 +262,10 @@ def load_registry(repo_root: Path, registry_path: Path) -> Registry:
         timeout_seconds = raw.get("timeout_seconds", DEFAULT_STEP_TIMEOUT_SECONDS)
         if type(timeout_seconds) is not int or timeout_seconds < 1:
             raise ConfigurationError(f"{label}.timeout_seconds must be a positive integer")
-        steps.append(Step(step_id, suites, argv, covers, platforms, requires, timeout_seconds))
+        serial = raw.get("serial", False)
+        if not isinstance(serial, bool):
+            raise ConfigurationError(f"{label}.serial must be a boolean")
+        steps.append(Step(step_id, suites, argv, covers, platforms, requires, timeout_seconds, serial))
 
     return Registry(capabilities, tuple(steps))
 
@@ -249,6 +286,21 @@ def select_steps(registry: Registry, suite: str) -> tuple[Step, ...]:
     return tuple(step for step in registry.steps if suite in step.suites)
 
 
+def filter_steps(
+    registry: Registry, suite: str, steps: tuple[Step, ...], step_ids: list[str]
+) -> tuple[Step, ...]:
+    wanted = set(step_ids)
+    known = {step.step_id for step in registry.steps}
+    unknown = sorted(wanted - known)
+    if unknown:
+        raise ConfigurationError(f"--step references unknown step(s): {', '.join(unknown)}")
+    selected = {step.step_id for step in steps}
+    outside = sorted(wanted - selected)
+    if outside:
+        raise ConfigurationError(f"--step names step(s) outside suite {suite!r}: {', '.join(outside)}")
+    return tuple(step for step in steps if step.step_id in wanted)
+
+
 def _write_guard_shims(directory: Path) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     for command in ("bd", "dolt"):
@@ -267,13 +319,77 @@ def _write_guard_shims(directory: Path) -> None:
         )
 
 
-def isolated_environment(repo_root: Path, sandbox: Path) -> dict[str, str]:
+def _runtime_lookup_path(tool: str, lookup_path: str, sandbox: Path, repo_root: Path) -> str:
+    if IS_WINDOWS:
+        return lookup_path
+    selected = shutil.which(tool, path=lookup_path)
+    if selected is None:
+        return lookup_path
+    try:
+        executable = Path(selected)
+        resolved = executable.resolve()
+        mise = shutil.which("mise", path=lookup_path)
+        if not ((executable.is_symlink() and resolved.name == "mise")
+                or (mise and resolved == Path(mise).resolve())):
+            return lookup_path
+        result = subprocess.run(
+            [str(resolved), "which", tool], check=False, text=True,
+            cwd=repo_root, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10,
+        )
+        output = result.stdout.strip()
+        if result.returncode != 0:
+            raise ValueError(f"mise which {tool} exited {result.returncode}")
+        if not output or len(output.splitlines()) != 1 or "\0" in output:
+            raise ValueError(f"mise which {tool} returned an invalid path")
+        runtime = Path(output)
+        if not runtime.is_absolute():
+            raise ValueError(f"mise which {tool} returned a relative path")
+        runtime = runtime.resolve(strict=True)
+        if (runtime == resolved or runtime.name == "mise"
+                or not runtime.is_file() or not os.access(runtime, os.X_OK)):
+            raise ValueError(f"mise which {tool} did not identify an installed executable")
+        runtime_bin = sandbox / f"{tool}-bin"
+        runtime_bin.mkdir()
+        (runtime_bin / tool).symlink_to(runtime)
+        return f"{runtime_bin}{os.pathsep}{lookup_path}"
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+        label = "Node" if tool == "node" else tool
+        print(f"WARN: {label} shim resolution failed ({type(error).__name__}); "
+              f"retaining the inherited {label} selection", file=sys.stderr)
+        return lookup_path
+
+
+def _shared_environment(repo_root: Path, shared: Path) -> tuple[dict[str, str], str]:
+    """Build what every sandbox of a run reuses: the guarded PATH and the fixed variables."""
+    lookup_path = os.environ.get("PATH", os.defpath)
+    for tool in ("node", "jq", "bd"):
+        lookup_path = _runtime_lookup_path(tool, lookup_path, shared, repo_root)
     env = {name: value for name, value in os.environ.items() if name.upper() in PASSTHROUGH_ENV}
+    guard_bin = shared / "guard-bin"
+    _write_guard_shims(guard_bin)
+    env.update(
+        {
+            "PATH": f"{guard_bin}{os.pathsep}{lookup_path}",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GCM_INTERACTIVE": "Never",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONIOENCODING": "utf-8",
+            "PYTHONPATH": str(repo_root),
+            SANDBOX_MARKER: "1",
+        }
+    )
+    return env, lookup_path
+
+
+def _sandbox_environment(shared_env: dict[str, str], sandbox: Path) -> dict[str, str]:
+    """Create one writable home, temp and Git config root and return its environment."""
     home = sandbox / "home"
     tmp = sandbox / "tmp"
     xdg_config = home / ".config"
     xdg_cache = home / ".cache"
     xdg_data = home / ".local" / "share"
+    xdg_state = home / ".local" / "state"
     app_data = home / "AppData" / "Roaming"
     local_app_data = home / "AppData" / "Local"
     program_data = sandbox / "ProgramData"
@@ -284,39 +400,35 @@ def isolated_environment(repo_root: Path, sandbox: Path) -> dict[str, str]:
         xdg_config,
         xdg_cache,
         xdg_data,
+        xdg_state,
         app_data,
         local_app_data,
         program_data,
     ):
         directory.mkdir(parents=True, exist_ok=True)
     git_config.write_text("", encoding="utf-8")
-    guard_bin = sandbox / "guard-bin"
-    _write_guard_shims(guard_bin)
-    original_path = env.get("PATH", os.defpath)
-    env.update(
-        {
-            "PATH": f"{guard_bin}{os.pathsep}{original_path}",
-            "HOME": str(home),
-            "USERPROFILE": str(home),
-            "APPDATA": str(app_data),
-            "LOCALAPPDATA": str(local_app_data),
-            "PROGRAMDATA": str(program_data),
-            "XDG_CONFIG_HOME": str(xdg_config),
-            "XDG_CACHE_HOME": str(xdg_cache),
-            "XDG_DATA_HOME": str(xdg_data),
-            "TMPDIR": str(tmp),
-            "TMP": str(tmp),
-            "TEMP": str(tmp),
-            "GIT_CONFIG_GLOBAL": str(git_config),
-            "GIT_CONFIG_SYSTEM": str(git_config),
-            "GIT_TERMINAL_PROMPT": "0",
-            "GCM_INTERACTIVE": "Never",
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONIOENCODING": "utf-8",
-            "PYTHONPATH": str(repo_root),
-        }
-    )
-    return env
+    return {
+        **shared_env,
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "APPDATA": str(app_data),
+        "LOCALAPPDATA": str(local_app_data),
+        "PROGRAMDATA": str(program_data),
+        "XDG_CONFIG_HOME": str(xdg_config),
+        "XDG_CACHE_HOME": str(xdg_cache),
+        "XDG_DATA_HOME": str(xdg_data),
+        "XDG_STATE_HOME": str(xdg_state),
+        "TMPDIR": str(tmp),
+        "TMP": str(tmp),
+        "TEMP": str(tmp),
+        "GIT_CONFIG_GLOBAL": str(git_config),
+        "GIT_CONFIG_SYSTEM": str(git_config),
+    }
+
+
+def isolated_environment(repo_root: Path, sandbox: Path) -> dict[str, str]:
+    shared_env, _ = _shared_environment(repo_root, sandbox)
+    return _sandbox_environment(shared_env, sandbox)
 
 
 def capability_reason(
@@ -338,7 +450,7 @@ def capability_reason(
     )
     if executable is None:
         return f"missing capability {capability.name} ({' or '.join(commands)})", None
-    executable = str(Path(executable).resolve())
+    executable = str(Path(executable).absolute())
     if not capability.probe:
         return None, executable
     probe = [value.format(**replacements) for value in capability.probe]
@@ -368,95 +480,285 @@ def _expanded_argv(step: Step, repo_root: Path) -> list[str]:
     return [item.format(**replacements) for item in step.argv]
 
 
-def _step_output(value: str | bytes | None) -> str:
-    if isinstance(value, bytes):
-        return value.decode("utf-8", errors="replace")
-    return value or ""
+class _BoundedOutput:
+    """Keep the last STEP_OUTPUT_LIMIT_BYTES of a stream and count what was dropped."""
+
+    def __init__(self) -> None:
+        self.chunks: collections.deque[bytes] = collections.deque()
+        self.size = 0
+        self.dropped = 0
+
+    def add(self, chunk: bytes) -> None:
+        self.chunks.append(chunk)
+        self.size += len(chunk)
+        while self.size - len(self.chunks[0]) >= STEP_OUTPUT_LIMIT_BYTES:
+            removed = self.chunks.popleft()
+            self.size -= len(removed)
+            self.dropped += len(removed)
+
+    def text(self) -> str:
+        data = b"".join(self.chunks)
+        excess = max(0, len(data) - STEP_OUTPUT_LIMIT_BYTES)
+        text = data[excess:].decode("utf-8", errors="replace").replace("\r\n", "\n")
+        omitted = self.dropped + excess
+        if omitted:
+            return f"[runner: {omitted} bytes of step output omitted]\n" + text
+        return text
 
 
-def _stop_step_group(process: subprocess.Popen[str]) -> tuple[str, str, str | None]:
-    output = error_output = ""
+class _PosixPipes:
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        self.outputs = (_BoundedOutput(), _BoundedOutput())
+        self.selector = selectors.DefaultSelector()
+        for stream, output in zip((process.stdout, process.stderr), self.outputs):
+            self.selector.register(stream, selectors.EVENT_READ, output)
+
+    def drain(self, until: float) -> bool:
+        while self.selector.get_map():
+            remaining = until - time.monotonic()
+            if remaining <= 0:
+                return False
+            for key, _ in self.selector.select(timeout=remaining):
+                chunk = os.read(key.fd, 65536)
+                if chunk:
+                    key.data.add(chunk)
+                else:
+                    self.selector.unregister(key.fileobj)
+                    key.fileobj.close()
+        return True
+
+    def abandon(self) -> bool:
+        streams = [key.fileobj for key in list(self.selector.get_map().values())]
+        for stream in streams:
+            self.selector.unregister(stream)
+            stream.close()
+        return bool(streams)
+
+    def text(self) -> tuple[str, str]:
+        return self.outputs[0].text(), self.outputs[1].text()
+
+
+class _ThreadedPipes:
+    """Windows pipes cannot be selected, so a daemon thread reads each one."""
+
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        self.outputs = (_BoundedOutput(), _BoundedOutput())
+        self.threads = [
+            threading.Thread(target=self._pump, args=(stream, output), daemon=True)
+            for stream, output in zip((process.stdout, process.stderr), self.outputs)
+        ]
+        for thread in self.threads:
+            thread.start()
+
+    @staticmethod
+    def _pump(stream, output: _BoundedOutput) -> None:
+        try:
+            while chunk := stream.read1(65536):
+                output.add(chunk)
+        except (OSError, ValueError):
+            return
+        finally:
+            stream.close()
+
+    def drain(self, until: float) -> bool:
+        while any(thread.is_alive() for thread in self.threads):
+            remaining = until - time.monotonic()
+            if remaining <= 0:
+                return False
+            # Short joins let Ctrl+C reach the runner; one long lock wait ignores it on Windows.
+            for thread in self.threads:
+                thread.join(min(remaining, 0.25))
+        return True
+
+    def text(self) -> tuple[str, str]:
+        return self.outputs[0].text(), self.outputs[1].text()
+
+
+def _stop_step_group(process: subprocess.Popen[bytes], pipes: _PosixPipes) -> str | None:
     errors: list[str] = []
-    for sig, grace in ((signal.SIGTERM, STEP_STOP_GRACE_SECONDS),
-                       (signal.SIGKILL, STEP_STOP_GRACE_SECONDS)):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for attempt in range(2):
+            # macOS refuses killpg with EPERM while the group leader is an unreaped zombie.
+            parent_exited = process.poll() is not None
+            try:
+                os.killpg(process.pid, sig)
+            except ProcessLookupError:
+                pass
+            except PermissionError as error:
+                if attempt == 0 and not parent_exited and process.poll() is not None:
+                    continue
+                errors.append(f"cannot signal step group: {error}")
+            except OSError as error:
+                errors.append(f"cannot signal step group: {error}")
+            break
         try:
-            os.killpg(process.pid, sig)
-        except ProcessLookupError:
-            pass
-        except OSError as error:
-            errors.append(f"cannot signal step group: {error}")
-        try:
-            drained_output, drained_error = process.communicate(timeout=grace)
-            output = drained_output or output
-            error_output = drained_error or error_output
-        except subprocess.TimeoutExpired as error:
-            output = _step_output(error.stdout) or output
-            error_output = _step_output(error.stderr) or error_output
+            pipes.drain(time.monotonic() + STEP_STOP_GRACE_SECONDS)
         except OSError as error:
             errors.append(f"cannot drain step output: {error}")
-        if sig == signal.SIGKILL:
-            break
     if process.poll() is None:
         try:
             process.wait(timeout=STEP_STOP_GRACE_SECONDS)
         except subprocess.TimeoutExpired:
             errors.append("step parent did not exit")
-    undrained = [pipe for pipe in (process.stdout, process.stderr)
-                 if pipe is not None and not pipe.closed]
-    for pipe in undrained:
-        pipe.close()
-    if undrained:
+    if pipes.abandon():
         errors.append("step output did not drain")
-    return output, error_output, "; ".join(errors) or None
+    return "; ".join(errors) or None
+
+
+def _await_step(
+    process: subprocess.Popen[bytes],
+    pipes: _PosixPipes | _ThreadedPipes,
+    command: list[str],
+    timeout_seconds: int,
+    cancel: threading.Event | None,
+) -> bool:
+    """Drain and reap a step; return False when the run was cancelled before it finished."""
+    deadline = time.monotonic() + timeout_seconds
+    if cancel is None:
+        if not pipes.drain(deadline):
+            raise subprocess.TimeoutExpired(command, timeout_seconds)
+        process.wait(timeout=max(0, deadline - time.monotonic()))
+        return True
+    while not pipes.drain(min(deadline, time.monotonic() + CANCEL_POLL_SECONDS)):
+        if cancel.is_set():
+            return False
+        if time.monotonic() >= deadline:
+            raise subprocess.TimeoutExpired(command, timeout_seconds)
+    while not cancel.is_set():
+        try:
+            process.wait(timeout=min(CANCEL_POLL_SECONDS, max(0, deadline - time.monotonic())))
+            return True
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= deadline:
+                raise
+    return False
+
+
+def _interrupted(pipes: _PosixPipes | _ThreadedPipes, cleanup_error: str | None):
+    reason = "interrupted"
+    if cleanup_error:
+        reason += f"; cleanup failed: {cleanup_error}"
+    return *pipes.text(), None, reason, "interrupted", cleanup_error
 
 
 def _run_posix_step(
-    command: list[str], *, repo_root: Path, env: dict[str, str], timeout_seconds: int
-) -> tuple[str, str, int | None, str | None]:
-    previous = {}
+    command: list[str], *, repo_root: Path, env: dict[str, str], timeout_seconds: int,
+    cancel: threading.Event | None = None,
+) -> tuple[str, str, int | None, str | None, str, str | None]:
     process = None
-    pending_signal = None
-
-    def cancel_step(signum, frame):
-        nonlocal pending_signal
-        for sig in previous:
-            signal.signal(sig, signal.SIG_IGN)
-        if process is None:
-            pending_signal = signum
-        else:
-            raise SystemExit(128 + signum)
-
-    if threading.current_thread() is threading.main_thread():
-        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            previous[sig] = signal.signal(sig, cancel_step)
+    pipes = None
     try:
         try:
             process = subprocess.Popen(
-                command, cwd=repo_root, env=env, text=True, encoding="utf-8",
+                command, cwd=repo_root, env=env,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
             )
         except OSError as error:
-            return "", "", None, f"cannot execute step: {error}"
-        if pending_signal is not None:
-            raise SystemExit(128 + pending_signal)
-        deadline = time.monotonic() + timeout_seconds
-        stdout, stderr = process.communicate(timeout=max(0, deadline - time.monotonic()))
-        return stdout, stderr, process.returncode, None
+            return "", "", None, f"cannot execute step: {error}", "launch_error", None
+        pipes = _PosixPipes(process)
+        if _await_step(process, pipes, command, timeout_seconds, cancel):
+            return *pipes.text(), process.returncode, None, "exited", None
+        return _interrupted(pipes, _stop_step_group(process, pipes))
     except subprocess.TimeoutExpired:
-        stdout, stderr, cleanup_error = _stop_step_group(process)
+        cleanup_error = _stop_step_group(process, pipes)
         reason = f"timeout after {timeout_seconds} seconds"
         if cleanup_error:
             reason += f"; cleanup failed: {cleanup_error}"
-        return stdout, stderr, None, reason
+        return *pipes.text(), None, reason, "timeout", cleanup_error
     except BaseException:
-        if process is not None:
-            _, _, cleanup_error = _stop_step_group(process)
+        if process is not None and pipes is not None:
+            cleanup_error = _stop_step_group(process, pipes)
             if cleanup_error:
                 raise RuntimeError(f"step cleanup failed: {cleanup_error}")
         raise
-    finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
+
+
+def _stop_windows_tree(process: subprocess.Popen[bytes], pipes: _ThreadedPipes) -> str | None:
+    errors: list[str] = []
+    system_root = os.environ.get("SYSTEMROOT") or r"C:\Windows"
+    taskkill = Path(system_root) / "System32" / "taskkill.exe"
+    try:
+        stopped = subprocess.run(
+            [str(taskkill), "/T", "/F", "/PID", str(process.pid)],
+            cwd=system_root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, check=False, timeout=WINDOWS_TASKKILL_TIMEOUT_SECONDS,
+        )
+    except OSError as error:
+        errors.append(f"cannot run taskkill ({error}); stopped only the step process")
+    except subprocess.TimeoutExpired:
+        errors.append("taskkill did not finish; stopped only the step process")
+    else:
+        if stopped.returncode not in (0, WINDOWS_TASKKILL_NOT_FOUND):
+            errors.append(f"taskkill exited {stopped.returncode}; stopped only the step process")
+    if errors:
+        try:
+            process.kill()
+        except OSError as error:
+            errors.append(f"cannot stop step process: {error}")
+    if not pipes.drain(time.monotonic() + STEP_STOP_GRACE_SECONDS):
+        # Closing a pipe blocks while its reader thread waits on a descendant that still holds it.
+        errors.append("step output did not drain")
+    return "; ".join(errors) or None
+
+
+def _run_windows_step(
+    command: list[str], *, repo_root: Path, env: dict[str, str], timeout_seconds: int,
+    cancel: threading.Event | None = None,
+) -> tuple[str, str, int | None, str | None, str, str | None]:
+    try:
+        process = subprocess.Popen(
+            command, cwd=repo_root, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            creationflags=WINDOWS_NEW_PROCESS_GROUP,
+        )
+    except OSError as error:
+        return "", "", None, f"cannot execute step: {error}", "launch_error", None
+    pipes = _ThreadedPipes(process)
+    try:
+        if _await_step(process, pipes, command, timeout_seconds, cancel):
+            return *pipes.text(), process.returncode, None, "exited", None
+        return _interrupted(pipes, _stop_windows_tree(process, pipes))
+    except subprocess.TimeoutExpired:
+        cleanup_error = _stop_windows_tree(process, pipes)
+        reason = f"timeout after {timeout_seconds} seconds"
+        if cleanup_error:
+            reason += f"; cleanup failed: {cleanup_error}"
+        return *pipes.text(), None, reason, "timeout", cleanup_error
+    except BaseException:
+        _stop_windows_tree(process, pipes)
+        raise
+
+
+def case_report_command(command: list[str], sidecar: Path) -> list[str] | None:
+    """Swap `python -m unittest` for the case-report adapter, or return None for other argv."""
+    if command[1:3] != ["-m", "unittest"]:
+        return None
+    selectors = command[3:]
+    if not selectors or any(item.startswith("-") and item != "-v" for item in selectors):
+        return None
+    return [command[0], str(CASE_REPORT_ADAPTER), "--case-report", str(sidecar), *selectors]
+
+
+def read_case_report(sidecar: Path) -> dict[str, object]:
+    try:
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+        cases = payload["cases"]
+        complete = payload["complete"]
+        if not isinstance(cases, list) or not isinstance(complete, bool):
+            raise TypeError("cases must be a list and complete a boolean")
+        outcomes = [str(case["outcome"]) for case in cases]
+    except FileNotFoundError:
+        return {"status": "missing"}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return {"status": "invalid", "error": str(error)}
+    tests = [outcome for outcome in outcomes if outcome != "fixture_error"]
+    return {
+        "status": "complete" if complete else "incomplete",
+        "zero_tests": not tests,
+        "all_skipped": bool(tests) and all(outcome == "skipped" for outcome in tests),
+        "totals": {outcome: outcomes.count(outcome) for outcome in sorted(set(outcomes))},
+        "cases": cases,
+    }
 
 
 def run_steps(
@@ -466,87 +768,279 @@ def run_steps(
     repo_root: Path,
     require_capabilities: bool,
     required_capabilities: frozenset[str],
+    case_report: bool = False,
+    progress: Callable[[RunResult], None] | None = None,
+    jobs: int = 1,
+    partial_of: int | None = None,
 ) -> RunResult:
-    passed = skipped = failed = 0
     platform = current_platform()
-    step_results: list[StepResult] = []
-    with tempfile.TemporaryDirectory(prefix="dotfiles-tests-") as temp_dir:
-        env = isolated_environment(repo_root, Path(temp_dir))
-        lookup_path = os.environ.get("PATH", os.defpath)
-        capability_cache: dict[str, tuple[str | None, str | None]] = {}
-        for step in steps:
-            if platform not in step.platforms:
-                reason = f"requires platform {', '.join(step.platforms)}"
-                print(f"SKIP {step.step_id}: {reason}")
-                skipped += 1
-                step_results.append(StepResult(step, "skip", reason, None))
-                continue
-            missing: list[tuple[str, str]] = []
-            for name in step.requires:
-                if name not in capability_cache:
-                    capability_cache[name] = capability_reason(
-                        registry.capabilities[name],
-                        env=env,
-                        repo_root=repo_root,
-                        lookup_path=lookup_path,
+    results: dict[int, StepResult] = {}
+    running: dict[int, threading.Thread] = {}
+    reports: dict[int, tuple[Path | None, bool]] = {}
+    finished: queue.Queue[tuple[int, object, float]] = queue.Queue()
+    cancel = threading.Event()
+    previous_handlers: dict[int, object] = {}
+    preparing: int | None = None
+    starting = False
+    deferred_signal: int | None = None
+    unstopped: set[int] = set()
+
+    def recorded() -> tuple[StepResult, ...]:
+        return tuple(results[index] for index in sorted(results))
+
+    def record(index: int, result: StepResult) -> None:
+        results[index] = result
+        if progress is not None:
+            progress(RunResult(platform, recorded(), state="running"))
+
+    def work(index: int, launch, command: list[str], env: dict[str, str]) -> None:
+        started = time.perf_counter()
+        try:
+            if cancel.is_set():
+                outcome = ("", "", None, "interrupted", "interrupted", None)
+            else:
+                outcome = launch(
+                    command, repo_root=repo_root, env=env,
+                    timeout_seconds=steps[index].timeout_seconds, cancel=cancel,
+                )
+        except BaseException as error:
+            outcome = error
+        finished.put((index, outcome, round(time.perf_counter() - started, 3)))
+
+    def stop_run(signum, frame):
+        nonlocal deferred_signal
+        for sig in previous_handlers:
+            signal.signal(sig, signal.SIG_IGN)
+        if not starting:
+            raise SystemExit(128 + signum)
+        # Raising inside Thread.start() would leave a worker that cleanup cannot join.
+        cancel.set()
+        deferred_signal = signum
+
+    def finish(index: int, outcome: tuple, duration: float) -> None:
+        step = steps[index]
+        stdout, stderr, returncode, failure_reason, kind, cleanup_error = outcome
+        signal_number = -returncode if returncode is not None and returncode < 0 else None
+        termination = {
+            "kind": "signal" if signal_number else kind,
+            "exit_code": returncode,
+            "signal": signal_number,
+            "cleanup_error": cleanup_error,
+        }
+        sidecar, adapted = reports[index]
+        cases = None
+        if sidecar:
+            cases = read_case_report(sidecar) if adapted else {"status": "unsupported-argv"}
+        if stdout:
+            print(stdout, end="" if stdout.endswith("\n") else "\n", flush=True)
+        if stderr:
+            print(stderr, end="" if stderr.endswith("\n") else "\n", file=sys.stderr, flush=True)
+        if returncode == 0 and failure_reason is None:
+            print(f"PASS {step.step_id}", flush=True)
+            record(index, StepResult(step, "pass", None, 0, "passed", duration, termination, cases))
+            return
+        reason = failure_reason or f"exit {returncode}"
+        result_outcome = {"launch_error": "launch_error", "timeout": "timeout"}.get(kind, "failed")
+        windows_crash = (IS_WINDOWS and returncode is not None
+                         and returncode >= WINDOWS_NTSTATUS_ERROR)
+        if signal_number or windows_crash:
+            result_outcome = "crash"
+        print(f"FAIL {step.step_id}: {reason}", flush=True)
+        record(index, StepResult(step, "fail", reason, returncode, result_outcome, duration, termination, cases))
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="dotfiles-tests-") as temp_dir:
+            run_dir = Path(temp_dir)
+            shared_env, lookup_path = _shared_environment(repo_root, run_dir)
+            probe_env: dict[str, str] | None = None
+            capability_cache: dict[str, tuple[str | None, str | None]] = {}
+
+            def start(index: int) -> None:
+                nonlocal probe_env, starting
+                step = steps[index]
+                if platform not in step.platforms:
+                    reason = f"requires platform {', '.join(step.platforms)}"
+                    print(f"SKIP {step.step_id}: {reason}", flush=True)
+                    record(index, StepResult(step, "skip", reason, None, "skipped_platform"))
+                    return
+                missing: list[tuple[str, str]] = []
+                for name in step.requires:
+                    if name not in capability_cache:
+                        if probe_env is None:
+                            probe_env = _sandbox_environment(shared_env, run_dir / "probe")
+                        capability_cache[name] = capability_reason(
+                            registry.capabilities[name],
+                            env=probe_env,
+                            repo_root=repo_root,
+                            lookup_path=lookup_path,
+                        )
+                    reason, _ = capability_cache[name]
+                    if reason:
+                        missing.append((name, reason))
+                if missing:
+                    should_fail = require_capabilities or any(
+                        name in required_capabilities for name, _ in missing
                     )
-                reason, _ = capability_cache[name]
-                if reason:
-                    missing.append((name, reason))
-            if missing:
-                should_fail = require_capabilities or any(
-                    name in required_capabilities for name, _ in missing
+                    status = "FAIL" if should_fail else "SKIP"
+                    reason = "; ".join(message for _, message in missing)
+                    print(f"{status} {step.step_id}: {reason}", flush=True)
+                    if should_fail:
+                        record(index, StepResult(step, "fail", reason, None, "missing_capability"))
+                    else:
+                        record(index, StepResult(step, "skip", reason, None, "skipped_capability"))
+                    return
+
+                command = _expanded_argv(step, repo_root)
+                step_env = _sandbox_environment(shared_env, run_dir / f"{index:03d}")
+                bd_path = capability_cache["bd"][1] if "bd" in step.requires else None
+                if step.step_id == "beads-isolated-worktree" and bd_path:
+                    step_env["DOTFILES_TEST_BD"] = bd_path
+                sidecar = run_dir / "case-reports" / f"{step.step_id}.json" if case_report else None
+                adapted = case_report_command(command, sidecar) if sidecar else None
+                if adapted is not None:
+                    command = adapted
+                reports[index] = (sidecar, adapted is not None)
+                print(f"RUN  {step.step_id}", flush=True)
+                launch = _run_windows_step if IS_WINDOWS else _run_posix_step
+                thread = threading.Thread(
+                    target=work, args=(index, launch, command, step_env), daemon=True
                 )
-                status = "FAIL" if should_fail else "SKIP"
-                reason = "; ".join(message for _, message in missing)
-                print(f"{status} {step.step_id}: {reason}")
-                if should_fail:
-                    failed += 1
-                    step_results.append(StepResult(step, "fail", reason, None))
+                running[index] = thread
+                starting = True
+                try:
+                    thread.start()
+                finally:
+                    starting = False
+                    if deferred_signal is not None:
+                        raise SystemExit(128 + deferred_signal)
+
+            def can_start(index: int) -> bool:
+                if not running:
+                    return True
+                if steps[index].serial or any(steps[other].serial for other in running):
+                    return False
+                return len(running) < jobs
+
+            order = list(range(len(steps)))
+            if jobs > 1:
+                order.sort(key=lambda index: not steps[index].serial)
+            pending = collections.deque(order)
+            try:
+                if not IS_WINDOWS and threading.current_thread() is threading.main_thread():
+                    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                        previous_handlers[sig] = signal.signal(sig, stop_run)
+                while pending or running:
+                    if pending and can_start(pending[0]):
+                        preparing = pending.popleft()
+                        start(preparing)
+                        preparing = None
+                        continue
+                    try:
+                        index, outcome, duration = finished.get(timeout=CANCEL_POLL_SECONDS)
+                    except queue.Empty:
+                        continue
+                    if isinstance(outcome, BaseException):
+                        raise outcome
+                    running[index].join()
+                    finish(index, outcome, duration)
+                    del running[index]
+            except BaseException:
+                cancel.set()
+                stop_by = time.monotonic() + WORKER_STOP_SECONDS
+                for index, thread in running.items():
+                    if thread.is_alive():
+                        thread.join(max(0, stop_by - time.monotonic()))
+                        if thread.is_alive():
+                            unstopped.add(index)
+                raise
+            finally:
+                for sig, handler in previous_handlers.items():
+                    signal.signal(sig, handler)
+    except BaseException as error:
+        if progress is not None:
+            interrupted = isinstance(error, (KeyboardInterrupt, SystemExit))
+            if isinstance(error, SystemExit):
+                exit_code = error.code if isinstance(error.code, int) else int(error.code is not None)
+            else:
+                exit_code = 130 if isinstance(error, KeyboardInterrupt) else 1
+            cleanup_errors: dict[int, str] = {}
+            while True:
+                try:
+                    index, outcome, _ = finished.get_nowait()
+                except queue.Empty:
+                    break
+                if isinstance(outcome, tuple) and outcome[5]:
+                    cleanup_errors[index] = outcome[5]
+            final: list[StepResult] = []
+            for index, step in enumerate(steps):
+                if index in results:
+                    final.append(results[index])
+                elif index in running or index == preparing:
+                    reason = "interrupted" if interrupted else f"runner crashed: {type(error).__name__}"
+                    if index in unstopped:
+                        reason += "; cleanup failed: worker did not stop"
+                    elif index in cleanup_errors:
+                        reason += f"; cleanup failed: {cleanup_errors[index]}"
+                    final.append(StepResult(step, "fail", reason, None, "interrupted"))
                 else:
-                    skipped += 1
-                    step_results.append(StepResult(step, "skip", reason, None))
-                continue
-
-            command = _expanded_argv(step, repo_root)
-            step_env = env
-            bd_path = capability_cache["bd"][1] if "bd" in step.requires else None
-            if step.step_id == "beads-isolated-worktree" and bd_path:
-                step_env = {**env, "DOTFILES_TEST_BD": bd_path}
-            print(f"RUN  {step.step_id}")
-            if os.name == "nt":
-                result = subprocess.run(
-                    command, cwd=repo_root, env=step_env, check=False,
-                    text=True, encoding="utf-8",
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                )
-                stdout, stderr, returncode, failure_reason = (
-                    result.stdout, result.stderr, result.returncode, None
-                )
-            else:
-                stdout, stderr, returncode, failure_reason = _run_posix_step(
-                    command, repo_root=repo_root, env=step_env,
-                    timeout_seconds=step.timeout_seconds,
-                )
-            if stdout:
-                print(stdout, end="" if stdout.endswith("\n") else "\n")
-            if stderr:
-                print(stderr, end="" if stderr.endswith("\n") else "\n", file=sys.stderr)
-            if returncode == 0 and failure_reason is None:
-                print(f"PASS {step.step_id}")
-                passed += 1
-                step_results.append(StepResult(step, "pass", None, 0))
-            else:
-                reason = failure_reason or f"exit {returncode}"
-                print(f"FAIL {step.step_id}: {reason}")
-                failed += 1
-                step_results.append(StepResult(step, "fail", reason, returncode))
-    print(f"SUMMARY pass={passed} skip={skipped} fail={failed}")
-    return RunResult(platform, tuple(step_results))
+                    final.append(StepResult(step, "skip", "not run: the run stopped early", None, "not_run"))
+            progress(RunResult(
+                platform, tuple(final),
+                state="interrupted" if interrupted else "crashed",
+                forced_exit_code=exit_code,
+            ))
+        raise
+    step_results = recorded()
+    totals = {status: sum(result.status == status for result in step_results)
+              for status in ("pass", "skip", "fail")}
+    partial = f" partial={len(steps)}/{partial_of}" if partial_of is not None else ""
+    print(f"SUMMARY pass={totals['pass']} skip={totals['skip']} fail={totals['fail']}{partial}")
+    return RunResult(platform, step_results)
 
 
-def write_report(destination: Path, suite: str, result: RunResult) -> None:
-    payload = {
+def run_context(
+    repo_root: Path,
+    suite: str,
+    steps: tuple[Step, ...],
+    jobs: int,
+    step_filter: list[str] | None = None,
+) -> dict[str, object]:
+    def git(*args: str) -> str | None:
+        try:
+            completed = subprocess.run(
+                ["git", "-C", str(repo_root), *args], check=False, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return completed.stdout if completed.returncode == 0 else None
+
+    revision = git("rev-parse", "HEAD")
+    status = git("--no-optional-locks", "status", "--porcelain", "--untracked-files=no")
+    return {
+        "revision": revision.strip() if revision else None,
+        "dirty": None if status is None else bool(status.strip()),
+        "platform": current_platform(),
+        "python": {
+            "implementation": python_platform.python_implementation(),
+            "version": python_platform.python_version(),
+        },
+        "suite": suite,
+        "selected_steps": [step.step_id for step in steps],
+        "step_filter": step_filter,
+        "jobs": jobs,
+    }
+
+
+def write_report(
+    destination: Path,
+    suite: str,
+    result: RunResult,
+    *,
+    context: dict[str, object] | None = None,
+    step_filter: list[str] | None = None,
+) -> None:
+    payload: dict[str, object] = {
         "schema_version": 1,
         "platform": result.platform,
         "selected_suites": [suite],
@@ -567,6 +1061,21 @@ def write_report(destination: Path, suite: str, result: RunResult) -> None:
         },
         "exit_code": result.exit_code,
     }
+    if step_filter is not None:
+        payload["step_filter"] = step_filter
+    if context is not None:
+        payload["schema_version"] = 2
+        payload["state"] = result.state
+        payload["context"] = context
+        if result.state == "running":
+            payload["exit_code"] = None
+        for entry, step_result in zip(payload["steps"], result.steps):
+            entry.update({
+                "outcome": step_result.outcome,
+                "duration_seconds": step_result.duration_seconds,
+                "termination": step_result.termination,
+                "case_report": step_result.case_report,
+            })
     destination.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{destination.name}.", dir=destination.parent
@@ -578,15 +1087,45 @@ def write_report(destination: Path, suite: str, result: RunResult) -> None:
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, destination)
+        for delay in (0.05, 0.2, 0.5, None):
+            try:
+                os.replace(temporary, destination)
+                break
+            except PermissionError:
+                if delay is None or not IS_WINDOWS:
+                    raise
+                time.sleep(delay)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _job_count(value: str) -> int:
+    try:
+        count = int(value)
+    except ValueError:
+        count = 0
+    if count < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return count
+
+
+def _step_id(value: str) -> str:
+    if not ID_PATTERN.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"invalid step id: {value!r}")
+    return value
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", nargs="?", default="fast", choices=(*SUITES, "all"))
     parser.add_argument("--list", action="store_true", help="validate and list selected steps")
+    parser.add_argument(
+        "--step",
+        action="append",
+        type=_step_id,
+        metavar="ID",
+        help="run only this step of the selected suite; may be repeated; the run is reported as partial",
+    )
     parser.add_argument(
         "--require-capabilities",
         action="store_true",
@@ -605,13 +1144,28 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="write a deterministic JSON suite-registration report",
     )
     parser.add_argument(
+        "--case-report",
+        action="store_true",
+        help="pilot: run unittest steps through the case-report adapter and write report v2",
+    )
+    parser.add_argument(
         "--repo-root",
         type=Path,
         default=Path(__file__).resolve().parents[1],
         help=argparse.SUPPRESS,
     )
+    parser.add_argument(
+        "--jobs",
+        type=_job_count,
+        metavar="N",
+        help="run up to N steps at once; serial steps always run alone "
+             f"(default: the CPU count up to {FAST_SUITE_JOB_LIMIT} for the fast suite, otherwise 1)",
+    )
     parser.add_argument("--registry", type=Path, help=argparse.SUPPRESS)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.jobs is None:
+        args.jobs = min(FAST_SUITE_JOB_LIMIT, os.cpu_count() or 1) if args.suite == "fast" else 1
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -633,6 +1187,12 @@ def main(argv: list[str] | None = None) -> int:
         steps = select_steps(registry, args.suite)
         if not steps:
             raise ConfigurationError(f"suite {args.suite!r} has no registered steps")
+        step_filter = sorted(set(args.step)) if args.step else None
+        partial_of = len(steps) if step_filter is not None else None
+        if step_filter is not None:
+            steps = filter_steps(registry, args.suite, steps, step_filter)
+        if args.case_report and not args.report_file:
+            raise ConfigurationError("--case-report requires --report-file")
     except ConfigurationError as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
@@ -641,19 +1201,34 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{step.step_id}\t{','.join(step.suites)}\t{' '.join(_expanded_argv(step, repo_root))}")
         print(f"Selected steps: {len(steps)}")
         return 0
+    report_path = args.report_file
+    if report_path and not report_path.is_absolute():
+        report_path = repo_root / report_path
+    context = (
+        run_context(repo_root, args.suite, steps, args.jobs, step_filter) if args.case_report else None
+    )
+    progress = None
+    if context is not None:
+        def progress(partial: RunResult) -> None:
+            try:
+                write_report(report_path, args.suite, partial, context=context, step_filter=step_filter)
+            except OSError as error:
+                print(f"WARNING: cannot update report {report_path}: {error}", file=sys.stderr)
+
     result = run_steps(
         registry,
         steps,
         repo_root=repo_root,
         require_capabilities=args.require_capabilities,
         required_capabilities=frozenset(args.require_capability),
+        case_report=args.case_report,
+        progress=progress,
+        jobs=args.jobs,
+        partial_of=partial_of,
     )
-    if args.report_file:
-        report_path = args.report_file
-        if not report_path.is_absolute():
-            report_path = repo_root / report_path
+    if report_path:
         try:
-            write_report(report_path, args.suite, result)
+            write_report(report_path, args.suite, result, context=context, step_filter=step_filter)
         except OSError as error:
             print(f"ERROR: cannot write report {report_path}: {error}", file=sys.stderr)
             return 2

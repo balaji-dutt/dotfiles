@@ -28,6 +28,19 @@ async function temporary(t, prefix = 'attestation ü ') {
   return dir;
 }
 
+// A session started by Windows sshd cannot follow a link made by a non-administrator.
+async function aliasDirectory(t, target, alias) {
+  await fs.symlink(target, alias, windows ? 'junction' : 'dir');
+  try {
+    await fs.stat(alias);
+    return true;
+  } catch (error) {
+    if (!windows) throw error;
+    t.skip(`this session cannot follow a link it created (${error.code})`);
+    return false;
+  }
+}
+
 function execute(command, args, options = {}) {
   return spawnSync(command, args, { encoding: 'utf8', timeout: 20000, shell: false, env: gitEnv, ...options });
 }
@@ -180,7 +193,7 @@ test('source snapshots require exact bytes and use sourceDigest rather than rend
 test('source roots through symlinks or junctions preserve canonical paths', async t => {
   const root = await temporary(t), source = path.join(root, 'source'), alias = path.join(root, 'alias');
   await fs.mkdir(source);
-  await fs.symlink(source, alias, windows ? 'junction' : 'dir');
+  if (!await aliasDirectory(t, source, alias)) return;
   const bytes = Buffer.from('definition\r\n');
   await fs.writeFile(path.join(source, 'agent.md'), bytes);
   await atomicJson(path.join(source, '.agentic-tooling', 'generated-manifest.json'), { files: [{ path: 'agent.md', kind: 'agent', source: 'agents/custom.yaml', sourceDigest: digest('upstream') }] });
@@ -473,7 +486,7 @@ test('approved Plan receipts use one identity for aliased worktree paths', async
   const storage = path.join(root, 'state');
   checked('git', ['init', '-q', repo]);
   checked('git', ['symbolic-ref', 'HEAD', 'refs/heads/feature'], { cwd: repo });
-  await fs.symlink(repo, alias, windows ? 'junction' : 'dir');
+  if (!await aliasDirectory(t, repo, alias)) return;
   const planner = { info: { sessionID: 'planning', role: 'assistant', agent: 'plan', providerID: 'provider', modelID: 'observed' },
     parts: [{ type: 'tool', tool: 'submit_plan', callID: 'approval' }] };
   const client = { session: { messages: async () => ({ data: [planner] }) } };
@@ -665,20 +678,27 @@ test('worktree helper commits with the real actor wrapper and collector handoff'
 
 test('PowerShell restores existing environment and preserves terminating failure', { skip: !windows }, async t => {
   const root = await temporary(t), file = path.join(root, 'cc-commit.ps1');
+  const pwsh = (script, options = {}) => {
+    const run = execute('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], { timeout: 60000, ...options });
+    assert.notEqual(run.status, null, `pwsh did not exit (signal ${run.signal}): ${run.error ?? ''}\n${run.stderr}`);
+    return run;
+  };
+  const previous = { env: { ...gitEnv, AI_ATTESTATION_JSON: 'previous' } };
   await fs.writeFile(file, "[Console]::WriteLine($env:AI_ATTESTATION_JSON); exit 7\r\n");
   const command = `& '${file.replaceAll("'", "''")}'`;
   const generated = inject(command, '{"schemaVersion":1}', 'powershell');
-  const result = execute('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', generated], { env: { ...gitEnv, AI_ATTESTATION_JSON: 'previous' } });
+  const result = pwsh(generated, previous);
   assert.equal(result.status, 7, result.stderr);
   assert.equal(result.stdout.trim(), '{"schemaVersion":1}');
   const inspect = generated.replace(/; exit \$LASTEXITCODE$/, '; [Console]::WriteLine($env:AI_ATTESTATION_JSON); [Console]::WriteLine($LASTEXITCODE)');
-  const restored = checked('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', inspect], { env: { ...gitEnv, AI_ATTESTATION_JSON: 'previous' } });
-  assert.match(restored, /previous\r?\n7/);
+  const restored = pwsh(inspect, previous);
+  assert.equal(restored.status, 0, `${restored.stdout}\n${restored.stderr}`);
+  assert.match(restored.stdout, /previous\r?\n7/);
   await fs.writeFile(file, "throw 'fixture failure'\r\n");
-  assert.notEqual(execute('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', generated]).status, 0);
+  assert.notEqual(pwsh(generated).status, 0);
   await fs.writeFile(file, "Write-Error 'fixture nonterminating failure'\r\n");
-  const original = execute('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command]);
-  assert.equal(execute('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', generated]).status, original.status);
+  const original = pwsh(command);
+  assert.equal(pwsh(generated).status, original.status);
 });
 
 test('native Git Bash bridge carries hook participants through the real PowerShell wrapper', { skip: !windows }, async t => {

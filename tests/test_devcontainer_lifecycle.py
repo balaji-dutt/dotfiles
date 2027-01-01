@@ -1,16 +1,23 @@
 from __future__ import annotations
 
 import os
+import base64
+import fnmatch
 import json
 import re
+import runpy
 import shutil
+import socket
 import stat
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 from tests.support.fixtures import isolated_environment, init_git_repository, run_git, write_executable
-from tests.test_opencode_compat_packaging import ATTESTATION_SUPPORT, FILES as COMPAT_FILES
+from tests.support.opencode_compat_assets import ATTESTATION_SUPPORT, FILES as COMPAT_FILES
+from tests.support.chezmoi_render import CHEZMOI, render_template
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +27,9 @@ RUNTIME_DIR = (
     / "gitlab.com/servers-homelab/homelab-IaC/dot_devcontainer"
 )
 COMMON = RUNTIME_DIR / "devcontainer-common.sh"
+BBK_VERSION = re.search(r'^\s*fork_version="([^"]+)"$', COMMON.read_text(encoding="utf-8"), re.MULTILINE).group(1)
+BBK_SHA = re.search(r'^\s*expected_sha="([0-9a-f]{64})"$', COMMON.read_text(encoding="utf-8"), re.MULTILINE).group(1)
+BBK_MARKER = f".cache/dotfiles/better-beads-kanban-vsix/v{BBK_VERSION}.installed"
 POST_CREATE = RUNTIME_DIR / "postCreate.sh"
 POST_START = RUNTIME_DIR / "postStart.sh"
 POST_ATTACH = RUNTIME_DIR / "postAttach.sh"
@@ -32,6 +42,13 @@ UNSLOP_SKILLS = (
 )
 CONTAINER_DOTFILES = REPO_ROOT / "private_Documents/development/container-dotfiles/dotfiles"
 MANAGED_COMPAT_FILES = COMPAT_FILES + ATTESTATION_SUPPORT
+NPM_PACKAGES = RUNTIME_DIR.parent / "configs/npm_packages.txt"
+
+
+def synthetic_agent_key(comment: str = "bitbucket-avggeek-2019", seed: int = 1) -> str:
+    kind = b"ssh-ed25519"
+    blob = len(kind).to_bytes(4, "big") + kind + (32).to_bytes(4, "big") + bytes([seed]) * 32
+    return "ssh-ed25519 " + base64.b64encode(blob).decode() + " " + comment
 
 
 @unittest.skipUnless(os.name != "nt" and BASH, "POSIX bash is required")
@@ -218,6 +235,515 @@ class DevcontainerLifecycleTests(unittest.TestCase):
                 for name in witnesses:
                     self.assertEqual((foreign / name).read_bytes(), b"foreign content\n")
 
+    def run_claude_installer(
+        self, *, conditional: bool = False, **overrides: str,
+    ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+        calls_file = self.fixture.root / "claude-calls.jsonl"
+        calls_file.write_text("", encoding="utf-8")
+        program = f"#!{sys.executable}\n" + r'''
+import json
+import os
+import sys
+from pathlib import Path
+
+name = Path(sys.argv[0]).name
+args = sys.argv[1:]
+with open(os.environ["CLAUDE_CALLS"], "a", encoding="utf-8") as stream:
+    stream.write(json.dumps([name, *args]) + "\n")
+
+def fail_at(stage):
+    if os.environ.get("FAIL_AT") == stage:
+        sys.stderr.write("fixture failure: " + stage + "\n")
+        sys.exit(42)
+
+repo = "https://downloads.claude.ai/claude-code/apt/latest"
+version = os.environ["CLAUDE_CODE_VERSION"]
+if name == "sudo":
+    if args == ["install", "-d", "-m", "0755", "/etc/apt/keyrings"]:
+        fail_at("key-directory")
+    elif args[0] == "tee":
+        target = args[1]
+        assert target in ("/etc/apt/keyrings/claude-code.asc", "/etc/apt/sources.list.d/claude-code.list")
+        payload = sys.stdin.read()
+        fail_at("key-write" if target.endswith(".asc") else "source-write")
+        if target.endswith(".list"):
+            assert payload == "deb [signed-by=/etc/apt/keyrings/claude-code.asc] " + repo + " latest main\n"
+        (Path(os.environ["CLAUDE_FIXTURE_ROOT"]) / Path(target).name).write_text(payload)
+    elif args == ["chmod", "0644", "/etc/apt/keyrings/claude-code.asc"]:
+        fail_at("key-permissions")
+    elif args == ["apt-get", "update"]:
+        fail_at("apt-update")
+    elif args == ["apt-get", "install", "-y", "claude-code=" + version + "-1"]:
+        fail_at("apt-install")
+    else:
+        raise AssertionError(args)
+elif name == "curl":
+    assert args == ["-fsSL", "https://downloads.claude.ai/keys/claude-code.asc"]
+    fail_at("key-download")
+    print("fixture signing key")
+elif name == "dpkg":
+    assert args == ["--print-architecture"]
+    fail_at("architecture")
+    print(os.environ.get("ARCH", "arm64"))
+elif name == "apt-cache":
+    arch = os.environ.get("ARCH", "arm64")
+    assert args == ["madison", "claude-code:" + arch]
+    fail_at("apt-cache")
+    versions = os.environ.get("APT_VERSIONS", "claude-code | " + version + "-1 | " + repo + " latest/main " + arch + " Packages")
+    print(versions if os.environ.get("APT_INDEX_ARCH", arch) == arch else "")
+elif name == "npm":
+    if args == ["list", "-g", "@anthropic-ai/claude-code"]:
+        sys.exit(0 if os.environ.get("NPM_PRESENT", "1") == "1" else 1)
+    assert args == ["uninstall", "-g", "@anthropic-ai/claude-code"]
+    assert "CI" not in os.environ
+    fail_at("npm-uninstall")
+elif name == "dpkg-query":
+    assert args == ["-W", "-f=${Version}", "claude-code"]
+    print(os.environ.get("INSTALLED_VERSION", version + "-1"))
+    fail_at("package-verify")
+elif name == "claude":
+    assert args == ["--version"]
+    print(os.environ.get("CLI_VERSION", version + " (Claude Code)"))
+    fail_at("cli-verify")
+else:
+    raise AssertionError(name)
+'''
+        for name in ("sudo", "curl", "dpkg", "apt-cache", "npm", "dpkg-query", "claude"):
+            write_executable(self.fixture.fake_bin / name, program)
+        env = {
+            **self.env, "CLAUDE_CODE_VERSION": "2.1.312", "CI": "1",
+            "CLAUDE_CALLS": str(calls_file), "CLAUDE_FIXTURE_ROOT": str(self.fixture.root),
+            **overrides,
+        }
+        invocation = "install_claude_code_apt_package"
+        if conditional:
+            invocation = 'if install_claude_code_apt_package; then exit 0; else exit 1; fi'
+        result = self.run_bash(
+            'source "$1"; '
+            'command() { if [[ "${NO_NPM:-0}" == 1 && "$*" == "-v npm" ]]; then return 1; fi; builtin command "$@"; }; '
+            + invocation,
+            str(POST_CREATE), env=env,
+        )
+        calls = [json.loads(line) for line in calls_file.read_text().splitlines()]
+        return result, calls
+
+    def test_claude_apt_installer_checks_native_pin_before_npm_removal(self) -> None:
+        for arch in ("arm64", "amd64"):
+            for _ in range(2):
+                with self.subTest(arch=arch):
+                    result, calls = self.run_claude_installer(ARCH=arch)
+                    self.assert_success(result)
+                    ordered = [
+                        ["sudo", "apt-get", "update"],
+                        ["apt-cache", "madison", f"claude-code:{arch}"],
+                        ["npm", "uninstall", "-g", "@anthropic-ai/claude-code"],
+                        ["sudo", "apt-get", "install", "-y", "claude-code=2.1.312-1"],
+                        ["dpkg-query", "-W", "-f=${Version}", "claude-code"],
+                        ["claude", "--version"],
+                    ]
+                    self.assertEqual([call for call in calls if call in ordered], ordered)
+                    self.assertIn("installed from Anthropic apt", result.stdout)
+
+    def test_claude_apt_installer_rejects_invalid_version_before_mutation(self) -> None:
+        for version in ("", "2.1", "2.1.312-1", "2.1.312;true", "2.1.312 extra", "02.1.312"):
+            with self.subTest(version=version):
+                result, calls = self.run_claude_installer(CLAUDE_CODE_VERSION=version)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("ERROR: CLAUDE_CODE_VERSION", result.stderr)
+                self.assertEqual(calls, [])
+
+    def test_claude_apt_installer_preserves_npm_when_pin_is_unavailable(self) -> None:
+        for versions in ("", "claude-code | 2.1.3150-1 | fixture arm64 Packages",
+                         "claude-code | 2.1.315-2 | fixture arm64 Packages",
+                         "claude-code | 2.1.312-1 | fixture arm64 Packages"):
+            with self.subTest(versions=versions):
+                result, calls = self.run_claude_installer(
+                    CLAUDE_CODE_VERSION="2.1.315", APT_VERSIONS=versions,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                for expected in ("2.1.315-1", "arm64", "https://downloads.claude.ai/claude-code/apt/latest", "Available"):
+                    self.assertIn(expected, result.stderr)
+                self.assertFalse(any(call[0] == "npm" or call[:3] == ["sudo", "apt-get", "install"] for call in calls))
+                self.assertNotIn("installed from Anthropic apt", result.stdout)
+        result, calls = self.run_claude_installer(ARCH="arm64", APT_INDEX_ARCH="amd64")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(["apt-cache", "madison", "claude-code:arm64"], calls)
+        self.assertFalse(any(call[0] == "npm" or call[:3] == ["sudo", "apt-get", "install"] for call in calls))
+
+    def test_claude_apt_installer_propagates_setup_and_lookup_failures(self) -> None:
+        stages = ("architecture", "key-directory", "key-download", "key-write", "key-permissions",
+                  "source-write", "apt-update", "apt-cache")
+        for conditional in (False, True):
+            for stage in stages:
+                with self.subTest(conditional=conditional, stage=stage):
+                    result, calls = self.run_claude_installer(conditional=conditional, FAIL_AT=stage)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(any(call[0] in ("npm", "dpkg-query", "claude") for call in calls))
+                    self.assertNotIn(["sudo", "apt-get", "install", "-y", "claude-code=2.1.312-1"], calls)
+                    if stage == "apt-cache":
+                        self.assertIn("Could not query", result.stderr)
+                        self.assertNotIn("is unavailable", result.stderr)
+                    self.assertNotIn("installed from Anthropic apt", result.stdout)
+        result, calls = self.run_claude_installer(ARCH="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls, [["dpkg", "--print-architecture"]])
+
+    def test_claude_apt_installer_never_reports_failed_install_or_verification_as_success(self) -> None:
+        for conditional in (False, True):
+            for overrides in (
+                {"FAIL_AT": "apt-install"}, {"FAIL_AT": "package-verify"}, {"FAIL_AT": "cli-verify"},
+                {"INSTALLED_VERSION": "2.1.312-2"}, {"INSTALLED_VERSION": ""},
+                {"CLI_VERSION": "2.1.3120 (Claude Code)"}, {"CLI_VERSION": "2.1.312-beta"}, {"CLI_VERSION": ""},
+            ):
+                with self.subTest(conditional=conditional, overrides=overrides):
+                    result, calls = self.run_claude_installer(conditional=conditional, **overrides)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn("installed from Anthropic apt", result.stdout)
+                    if overrides.get("FAIL_AT") == "apt-install":
+                        self.assertFalse(any(call[0] in ("dpkg-query", "claude") for call in calls))
+
+    def test_claude_apt_installer_handles_absent_npm_and_warns_on_cleanup_failure(self) -> None:
+        for overrides in ({"NPM_PRESENT": "0"}, {"NO_NPM": "1"}, {"FAIL_AT": "npm-uninstall"}):
+            with self.subTest(overrides=overrides):
+                result, calls = self.run_claude_installer(**overrides)
+                self.assert_success(result)
+                if "FAIL_AT" in overrides:
+                    self.assertIn("WARN: npm uninstall", result.stderr)
+                else:
+                    self.assertNotIn(["npm", "uninstall", "-g", "@anthropic-ai/claude-code"], calls)
+
+    def test_claude_renovate_extracts_only_installable_debian_revisions(self) -> None:
+        load_json = runpy.run_path(str(REPO_ROOT / "assets/check-ai-tooling.py"))["load_json"]
+        config = load_json(REPO_ROOT / "renovate.json5", jsonc=True)
+        relative = DEVCONTAINER_CONFIG.relative_to(REPO_ROOT).as_posix()
+        extracted = []
+        for manager in config["customManagers"]:
+            if not any(re.search(pattern[1:-1], relative) for pattern in manager["managerFilePatterns"]):
+                continue
+            for expression in manager["matchStrings"]:
+                expression = re.sub(r"\(\?<([A-Za-z_]+)>", r"(?P<\1>", expression)
+                for match in re.finditer(expression, DEVCONTAINER_CONFIG.read_text()):
+                    if match.groupdict().get("depName") in ("claude-code", "@anthropic-ai/claude-code"):
+                        extracted.append(match.groupdict())
+        self.assertEqual(len(extracted), 1)
+        dependency = extracted[0]
+        self.assertEqual(dependency["datasource"], "deb")
+        self.assertEqual(dependency["depName"], "claude-code")
+        version = dependency["currentValue"]
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        expression = re.sub(r"\(\?<([A-Za-z_]+)>", r"(?P<\1>", dependency["extractVersion"])
+        self.assertEqual(re.fullmatch(expression, version + "-1").group("version"), version)
+        for invalid in (version, version + "-2", version + "-10", version + "-1extra", "v" + version + "-1"):
+            self.assertIsNone(re.fullmatch(expression, invalid), invalid)
+
+    def test_claude_renovate_policy_is_scoped_and_retains_patch_automerge(self) -> None:
+        load_json = runpy.run_path(str(REPO_ROOT / "assets/check-ai-tooling.py"))["load_json"]
+        config = load_json(REPO_ROOT / "renovate.json5", jsonc=True)
+        relative = DEVCONTAINER_CONFIG.relative_to(REPO_ROOT).as_posix()
+
+        def effective_policy(dep_name: str, datasource: str, update_type: str, file_name: str = relative) -> dict:
+            selectors = {"matchManagers": "custom.regex", "matchDepNames": dep_name,
+                         "matchDatasources": datasource, "matchUpdateTypes": update_type, "matchFileNames": file_name}
+            effective = {key: value for key, value in config.items() if key != "packageRules"}
+            for rule in config["packageRules"]:
+                self.assertFalse({key for key in rule if key.startswith("match")} - selectors.keys())
+                if all(key not in rule or any(
+                    re.search(pattern[1:-1], value) if pattern.startswith("/") and pattern.endswith("/")
+                    else fnmatch.fnmatchcase(value, pattern) for pattern in rule[key]
+                ) for key, value in selectors.items()):
+                    effective.update(rule)
+            return effective
+
+        for update_type in ("patch", "minor", "major"):
+            policy = effective_policy("claude-code", "deb", update_type)
+            self.assertEqual(policy["registryUrls"], ["https://downloads.claude.ai/claude-code/apt/latest?suite=latest&components=main&binaryArch=arm64"])
+            self.assertEqual(policy["versioning"], "semver")
+            self.assertEqual(policy["minimumReleaseAgeBehaviour"], "timestamp-optional")
+            self.assertEqual(policy["minimumReleaseAge"], "7 days")
+            self.assertEqual(policy["automerge"], update_type == "patch")
+            self.assertIsNone(policy.get("groupName"))
+            if update_type == "patch":
+                self.assertEqual(policy["automergeType"], "pr")
+                self.assertTrue(policy["platformAutomerge"])
+            uv_policy = effective_policy("uv", "pypi", update_type)
+            self.assertEqual(uv_policy["groupName"], f"fast moving tools ({update_type})")
+            self.assertNotIn("minimumReleaseAgeBehaviour", uv_policy)
+            self.assertEqual(uv_policy["minimumReleaseAge"], "7 days")
+        for dep_name, datasource, file_name in (("claude-code", "npm", relative),
+                                                ("claude-code", "deb", "unrelated.json"),
+                                                ("other", "deb", relative)):
+            policy = effective_policy(dep_name, datasource, "patch", file_name)
+            self.assertNotIn("registryUrls", policy)
+            self.assertNotIn("minimumReleaseAgeBehaviour", policy)
+
+    def generated_sset(self) -> Path:
+        result = self.run_bash('source "$1"; install_sset_helper', str(POST_START))
+        self.assert_success(result)
+        helper = self.fixture.home / ".local/bin/sset"
+        self.assertNotIn("pkill -f", helper.read_text())
+        return helper
+
+    def agent_fixture(self, platform: str = "wsl2") -> tuple[Path, dict[str, str]]:
+        if not shutil.which("ssh") or not shutil.which("ssh-keygen"):
+            self.skipTest("OpenSSH config evaluation and public-key validation are required")
+        real_ssh = shutil.which("ssh")
+        if not real_ssh:
+            self.skipTest("OpenSSH is required")
+        write_executable(self.fixture.fake_bin / "ssh", f"#!{sys.executable}\n"
+            "import os, sys\n"
+            "args = sys.argv[1:]\n"
+            "if '-F' not in args: args = ['-F', os.path.join(os.environ['HOME'], '.ssh/config')] + args\n"
+            f"os.execv({real_ssh!r}, [{real_ssh!r}] + args)\n")
+        directory = tempfile.TemporaryDirectory(prefix="container-agent-", dir=Path("/tmp").resolve())
+        self.addCleanup(directory.cleanup)
+        parent = Path(directory.name)
+        sock = parent / "agent.sock"
+        listener = socket.socket(socket.AF_UNIX)
+        self.addCleanup(listener.close)
+        listener.bind(str(sock))
+        sock.chmod(0o600)
+        npiperelay = write_executable(self.fixture.fake_bin / "npiperelay.exe", "#!/bin/sh\nexit 99\n")
+        env = {**self.env, "SSH_AUTH_SOCK": str(sock), "WSL_NPIPERELAY_PATH": str(npiperelay),
+               "AGENT_KEYS": "ssh-ed25519 AAAAFIXTURE root_terraform_ansible\n" + synthetic_agent_key(),
+               "AGENT_PROBE_RC": "0", "AGENT_PROBE_STDOUT": "", "AGENT_PROBE_STDERR": ""}
+        env.pop("ORBSTACK_HOST_SSH_AUTH_SOCK", None)
+        if platform == "macos":
+            env["ORBSTACK_HOST_SSH_AUTH_SOCK"] = str(sock)
+        write_executable(self.fixture.fake_bin / "ssh-add", f"#!{sys.executable}\n"
+            "import os, sys\n"
+            "if sys.argv[1] == '-l':\n"
+            "    assert os.environ['LC_ALL'] == 'C'\n"
+            "    sys.stdout.write(os.environ['AGENT_PROBE_STDOUT'])\n"
+            "    sys.stderr.write(os.environ['AGENT_PROBE_STDERR'])\n"
+            "    sys.exit(int(os.environ['AGENT_PROBE_RC']))\n"
+            "if os.environ['AGENT_PROBE_RC'] == '1': sys.exit(1)\n"
+            "sys.stderr.write(os.environ.get('AGENT_LIST_STDERR', ''))\n"
+            "print(os.environ['AGENT_KEYS'])\n"
+            "sys.exit(int(os.environ.get('AGENT_LIST_RC', '0')))\n")
+        write_executable(self.fixture.fake_bin / "timeout", '#!/bin/sh\nshift\nexec "$@"\n')
+        write_executable(self.fixture.fake_bin / "sleep", "#!/bin/sh\nexit 0\n")
+        write_executable(self.fixture.fake_bin / "socat", "#!/bin/sh\nexit 99\n")
+        return sock, env
+
+    def test_sset_consumes_host_socket_without_directory_or_process_mutation(self) -> None:
+        helper = self.generated_sset()
+        sock, env = self.agent_fixture()
+        sock.parent.chmod(0o500)
+        self.addCleanup(sock.parent.chmod, 0o700)
+        forbidden = self.fixture.root / "mutations"
+        for tool in ("pkill", "setsid", "nohup", "socat"):
+            write_executable(self.fixture.fake_bin / tool,
+                             f"#!/bin/sh\nprintf '%s\\n' '{tool}' >> '{forbidden}'\nexit 99\n")
+        for tool in ("chmod", "mkdir", "rm"):
+            executable = shutil.which(tool)
+            write_executable(self.fixture.fake_bin / tool, f"#!/bin/sh\n"
+                f"for arg do if [ \"$arg\" = '{sock.parent}' ] || [ \"$arg\" = '{sock}' ]; then "
+                f"printf '%s\\n' '{tool}' >> '{forbidden}'; exit 99; fi; done\n"
+                f'exec "{executable}" "$@"\n')
+        original = sock.stat().st_ino
+        result = self.run_bash('"$1"', str(helper), env=env)
+        self.assert_success(result)
+        self.assertEqual(sock.stat().st_ino, original)
+        self.assertEqual(stat.S_IMODE(sock.parent.stat().st_mode), 0o500)
+        self.assertFalse(forbidden.exists())
+        self.assertIn("AAAAFIXTURE", (self.fixture.home / ".ssh/root_terraform_ansible.pub").read_text())
+
+    def test_sset_readiness_classifies_empty_and_communication_failures_without_key_loss(self) -> None:
+        helper = self.generated_sset()
+        sock, env = self.agent_fixture()
+        key_file = self.fixture.home / ".ssh/root_terraform_ansible.pub"
+        key_file.parent.mkdir(parents=True)
+        cases = ((0, "", "", True), (1, "The agent has no identities.\n", "", True),
+                 (1, "", "communication with agent failed", False),
+                 (1, "The agent has no identities.\n", "invalid format", False),
+                 (1, "unexpected private output", "", False), (124, "", "", False))
+        for rc, output, errors, healthy in cases:
+            with self.subTest(rc=rc, output=output):
+                key_file.write_text("existing-key\n")
+                result = self.run_bash('"$1"', str(helper), env={**env, "AGENT_PROBE_RC": str(rc),
+                    "AGENT_PROBE_STDOUT": output, "AGENT_PROBE_STDERR": errors})
+                self.assertEqual(result.returncode == 0, healthy and rc == 0, result.stderr)
+                self.assertNotIn("unexpected private output", result.stderr)
+                self.assertNotIn("AAAAFIXTURE", result.stderr + result.stdout)
+                if healthy and rc == 0:
+                    self.assertIn("AAAAFIXTURE", key_file.read_text())
+                    self.assertEqual(stat.S_IMODE(key_file.stat().st_mode), 0o600)
+                else:
+                    self.assertEqual(key_file.read_text(), "existing-key\n")
+                    if healthy:
+                        self.assertIn("has no keys", result.stderr)
+                        self.assertNotIn("did not become ready", result.stderr)
+                    else:
+                        self.assertIn("host", result.stderr)
+                self.assertTrue(sock.exists())
+
+    def test_sset_macos_empty_agent_probe_remains_usable(self) -> None:
+        helper = self.generated_sset()
+        _, env = self.agent_fixture("macos")
+        result = self.run_bash('"$1"', str(helper), env={**env, "AGENT_PROBE_RC": "1",
+            "AGENT_PROBE_STDOUT": "The agent has no identities.\n"})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("has no keys", result.stderr)
+        self.assertNotIn("did not become ready", result.stderr)
+
+    def test_sset_git_selection_is_exact_order_independent_and_atomic(self) -> None:
+        helper = self.generated_sset()
+        _, env = self.agent_fixture()
+        expected = synthetic_agent_key()
+        others = [synthetic_agent_key(f"other-{i}", i + 2) for i in range(6)]
+        others += [synthetic_agent_key("bitbucket-avggeek-2019-decoy", 8),
+                   "ssh-ed25519 AAAAFIXTURE terraform-ansible"]
+        target = self.fixture.home / ".ssh/public_averagegeek_2019-ed25519.pub"
+        for keys in (others + [expected], [expected] + list(reversed(others)),
+                     others + [expected, expected]):
+            with self.subTest(keys=keys):
+                previous = target.stat().st_ino if target.exists() else None
+                result = self.run_bash('"$1"', str(helper), env={**env, "AGENT_KEYS": "\n".join(keys)})
+                self.assert_success(result)
+                self.assertEqual(target.read_text(), expected + "\n")
+                self.assertNotEqual(target.stat().st_ino, previous)
+                self.assertNotIn(expected.split()[1], result.stdout + result.stderr)
+                self.assertIn("terraform-ansible", (target.parent / "root_terraform_ansible.pub").read_text())
+        for relpath, mode in (("", 0o700), ("config.d", 0o700), ("config", 0o600),
+                              ("config.d/dotfiles-git.conf", 0o600), (target.name, 0o600)):
+            self.assertEqual(stat.S_IMODE((target.parent / relpath).stat().st_mode), mode)
+        self.assertEqual(list(target.parent.glob(".sset-*")), [])
+
+    def test_sset_git_failures_preserve_selector_without_blocking_ansible(self) -> None:
+        helper = self.generated_sset()
+        _, env = self.agent_fixture()
+        target = self.fixture.home / ".ssh/public_averagegeek_2019-ed25519.pub"
+        target.parent.mkdir()
+        original = synthetic_agent_key() + "\n"
+        failures = ("", synthetic_agent_key("prefix-bitbucket-avggeek-2019"),
+                    synthetic_agent_key() + "\n" + synthetic_agent_key(seed=9),
+                    "ssh-ed25519 invalid bitbucket-avggeek-2019",
+                    "ssh-ed25519 " + base64.b64encode(b"\0\0\0\x0bssh-ed25519invalid").decode()
+                    + " bitbucket-avggeek-2019")
+        for keys in failures:
+            with self.subTest(keys=keys):
+                target.write_text(original)
+                inode = target.stat().st_ino
+                result = self.run_bash('"$1"', str(helper), env={**env, "AGENT_KEYS":
+                    "ssh-ed25519 AAAAFIXTURE root_terraform_ansible\n" + keys})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(target.read_text(), original)
+                self.assertEqual(target.stat().st_ino, inode)
+                self.assertIn("exact comment", result.stderr)
+                self.assertNotIn("AAAAFIXTURE", result.stderr + result.stdout)
+                self.assertIn("AAAAFIXTURE", (target.parent / "root_terraform_ansible.pub").read_text())
+        for rc in (1, 2, 124):
+            with self.subTest(list_rc=rc):
+                result = self.run_bash('"$1"', str(helper), env={**env, "AGENT_LIST_RC": str(rc),
+                    "AGENT_LIST_STDERR": "PRIVATE-AGENT-DIAGNOSTIC"})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(target.read_text(), original)
+                self.assertNotIn("PRIVATE-AGENT-DIAGNOSTIC", result.stderr + result.stdout)
+
+    def test_sset_git_config_is_scoped_idempotent_and_detects_additive_identities(self) -> None:
+        helper = self.generated_sset()
+        _, env = self.agent_fixture()
+        config = self.fixture.home / ".ssh/config"
+        config.parent.mkdir()
+        unrelated = "Host example.test\n    User other\nHost github-balajidutt\n    User alternate\n"
+        config.write_text(unrelated)
+        self.assert_success(self.run_bash('"$1"', str(helper), env=env))
+        installed = config.read_text()
+        self.assertTrue(installed.endswith(unrelated))
+        self.assert_success(self.run_bash('"$1"', str(helper), env=env))
+        self.assertEqual(config.read_text(), installed)
+        for host in ("gitlab", "gitlab.com", "github", "github.com", "example.test", "github-balajidutt", "bitbucket.org"):
+            result = subprocess.run(["ssh", "-G", "-F", str(config), host], env=env,
+                                    capture_output=True, text=True, check=False)
+            self.assert_success(result)
+            values = dict(line.split(" ", 1) for line in result.stdout.splitlines())
+            if host in ("gitlab", "gitlab.com", "github", "github.com"):
+                self.assertEqual(values["hostname"], host if "." in host else host + ".com")
+                self.assertEqual(values["user"], "git")
+                self.assertEqual(values["identitiesonly"], "yes")
+                self.assertEqual(values["identityfile"], "~/.ssh/public_averagegeek_2019-ed25519.pub")
+            else:
+                self.assertNotIn("public_averagegeek", result.stdout)
+                if host == "example.test":
+                    self.assertEqual(values["user"], "other")
+                if host == "github-balajidutt":
+                    self.assertEqual(values["user"], "alternate")
+        config.write_text(installed + "Host gitlab.com\n    IdentityFile /tmp/other.pub\n")
+        result = self.run_bash('"$1"', str(helper), env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("conflicting SSH config", result.stderr)
+        self.assertIn("IdentityFile /tmp/other.pub", config.read_text())
+
+    def test_sset_git_config_installs_when_agent_empty_and_refuses_unsafe_paths(self) -> None:
+        helper = self.generated_sset()
+        _, env = self.agent_fixture()
+        ssh_dir = self.fixture.home / ".ssh"
+        empty = self.run_bash('"$1"', str(helper), env={**env, "AGENT_PROBE_RC": "1",
+            "AGENT_PROBE_STDOUT": "The agent has no identities.\n"})
+        self.assertNotEqual(empty.returncode, 0)
+        self.assertIn("IdentitiesOnly yes", (ssh_dir / "config.d/dotfiles-git.conf").read_text())
+        protected = self.fixture.root / "protected"
+        protected.write_text("untouched\n")
+        for relpath in ("config", "public_averagegeek_2019-ed25519.pub", "root_terraform_ansible.pub",
+                        "config.d/dotfiles-git.conf", "config.d", "."):
+            with self.subTest(relpath=relpath):
+                candidate = ssh_dir if relpath == "." else ssh_dir / relpath
+                saved = self.fixture.root / "saved"
+                if candidate.exists():
+                    candidate.rename(saved)
+                candidate.symlink_to(protected)
+                result = self.run_bash('"$1"', str(helper), env=env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(protected.read_text(), "untouched\n")
+                candidate.unlink()
+                if saved.exists():
+                    saved.rename(candidate)
+        fragment = ssh_dir / "config.d/dotfiles-git.conf"
+        fragment.write_text("unmanaged config\n")
+        result = self.run_bash('"$1"', str(helper), env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(fragment.read_text(), "unmanaged config\n")
+
+    def test_sset_selector_write_failures_are_independent_and_preserve_old_files(self) -> None:
+        helper = self.generated_sset()
+        _, env = self.agent_fixture()
+        self.assert_success(self.run_bash('"$1"', str(helper), env=env))
+        ssh_dir = self.fixture.home / ".ssh"
+        (self.fixture.root / "sitecustomize.py").write_text(
+            "import os\n"
+            "original = os.replace\n"
+            "def replace(source, destination, *args, **kwargs):\n"
+            "    if str(destination).endswith(os.environ.get('FAIL_SELECTOR', 'never')):\n"
+            "        raise OSError('simulated write failure')\n"
+            "    return original(source, destination, *args, **kwargs)\n"
+            "os.replace = replace\n")
+        git = ssh_dir / "public_averagegeek_2019-ed25519.pub"
+        ansible = ssh_dir / "root_terraform_ansible.pub"
+        for failed, healthy in ((git, ansible), (ansible, git)):
+            with self.subTest(failed=failed.name):
+                old = failed.read_text()
+                inode = failed.stat().st_ino
+                healthy.write_text("stale\n")
+                result = self.run_bash('"$1"', str(helper), env={**env,
+                    "PYTHONPATH": str(self.fixture.root), "FAIL_SELECTOR": failed.name})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(failed.read_text(), old)
+                self.assertEqual(failed.stat().st_ino, inode)
+                self.assertNotEqual(healthy.read_text(), "stale\n")
+                self.assertEqual(list(ssh_dir.glob(".sset-*")), [])
+        git.unlink()
+        os.mkfifo(git)
+        result = self.run_bash('"$1"', str(helper), env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(stat.S_ISFIFO(git.lstat().st_mode))
+        git.unlink()
+        protected = self.fixture.root / "protected-key"
+        protected.write_text("untouched\n")
+        os.link(protected, git)
+        result = self.run_bash('"$1"', str(helper), env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(protected.read_text(), "untouched\n")
+
     def test_lifecycle_scripts_are_source_safe_and_dispatchable(self) -> None:
         cases = (
             (POST_CREATE, "post_create", "postCreate.log"),
@@ -297,7 +823,7 @@ set -e
             "if args[0] == '--list-extensions':\n"
             "    if os.environ.get('BBK_FAIL_LIST') == '1': raise SystemExit(2)\n"
             "    if os.environ.get('BBK_FAIL_LIST_AFTER_INSTALL') == '1' and "
-            "'balaji-dutt.better-beads-kanban@2.2.3' in installed: raise SystemExit(2)\n"
+            f"'balaji-dutt.better-beads-kanban@{BBK_VERSION}' in installed: raise SystemExit(2)\n"
             "    print('\\n'.join(installed))\n"
             "elif args[0] == '--uninstall-extension':\n"
             "    state.write_text('\\n'.join(line for line in installed "
@@ -305,7 +831,7 @@ set -e
             "elif args[0] == '--install-extension':\n"
             "    if os.environ.get('BBK_FAIL_INSTALL') == '1': raise SystemExit(2)\n"
             "    state.write_text('\\n'.join(installed + "
-            "['balaji-dutt.better-beads-kanban@2.2.3']) + '\\n')\n"
+            f"['balaji-dutt.better-beads-kanban@{BBK_VERSION}']) + '\\n')\n"
             "else: raise SystemExit(3)\n",
         )
 
@@ -333,7 +859,7 @@ set -e
             "#!/usr/bin/env python3\n"
             "import pathlib, sys\n"
             "value = pathlib.Path(sys.argv[1]).read_text()\n"
-            "digest = 'a26fde048fa4b637e9759ce7f1a2eb6caa3ca79e324aa56e86068586199efc4d' "
+            f"digest = '{BBK_SHA}' "
             "if value == 'good' else '0' * 64\n"
             "print(digest, sys.argv[1])\n",
         )
@@ -377,7 +903,8 @@ set -e
         self.assert_success(second)
         self.assertIn("Installed Better Beads Kanban VSIX", first.stdout)
         self.assertIn("already installed", second.stdout)
-        self.assertEqual(state.read_text().strip(), "balaji-dutt.better-beads-kanban@2.2.3")
+        self.assertEqual(state.read_text().strip(), f"balaji-dutt.better-beads-kanban@{BBK_VERSION}")
+        self.assertEqual((self.fixture.home / BBK_MARKER).read_text().strip(), BBK_SHA)
         self.assertEqual((self.fixture.root / "curl.log").read_text().splitlines(), ["called"])
         calls = (self.fixture.root / "cli.log").read_text().splitlines()
         self.assertEqual(sum("--install-extension" in call for call in calls), 1)
@@ -393,7 +920,7 @@ set -e
         self.assertIn("checksum mismatch", result.stdout)
         self.assertIn("continuing attachment", result.stdout)
         self.assertFalse((self.fixture.root / "extensions.txt").exists())
-        self.assertFalse((self.fixture.home / ".cache/dotfiles/better-beads-kanban-vsix/v2.2.3.installed").exists())
+        self.assertFalse((self.fixture.home / BBK_MARKER).exists())
 
     def test_bbk_failed_install_does_not_write_marker(self) -> None:
         self.make_bbk_cli()
@@ -403,7 +930,7 @@ set -e
         result = self.run_bash('bash "$1"', str(POST_ATTACH), env=env)
         self.assert_success(result)
         self.assertIn("continuing attachment", result.stdout)
-        self.assertFalse((self.fixture.home / ".cache/dotfiles/better-beads-kanban-vsix/v2.2.3.installed").exists())
+        self.assertFalse((self.fixture.home / BBK_MARKER).exists())
 
     def test_bbk_failed_post_install_list_does_not_write_marker(self) -> None:
         self.make_bbk_cli()
@@ -414,7 +941,7 @@ set -e
         self.assert_success(result)
         self.assertIn("Failed listing VS Code extensions", result.stdout)
         self.assertIn("continuing attachment", result.stdout)
-        self.assertFalse((self.fixture.home / ".cache/dotfiles/better-beads-kanban-vsix/v2.2.3.installed").exists())
+        self.assertFalse((self.fixture.home / BBK_MARKER).exists())
 
     def test_load_opencode_env_preserves_allexport_state(self) -> None:
         config_dir = self.fixture.home / ".config" / "opencode"
@@ -487,23 +1014,189 @@ printf '%s:%s:%s\n' "$state" "$LIFECYCLE_EXPORTED" "$(printenv LIFECYCLE_EXPORTE
             ),
         )
 
-    def test_agent_of_empires_state_and_link_survive_repeated_runs(self) -> None:
-        persist = self.fixture.root / "persistent data" / "agent-of-empires"
-        config = self.fixture.home / ".config" / "agent-of-empires"
-        config.mkdir(parents=True)
-        (config / "config.toml").write_text("theme = 'dark'\n", encoding="utf-8")
-        result = self.run_bash(
-            'source "$1"; ensure_agent_of_empires_persistence_link "$2" "$3"; printf %s preserved >"$2/state.toml"; ensure_agent_of_empires_persistence_link "$2" "$3"',
-            str(COMMON),
-            str(persist),
-            str(config),
+    def run_aoe_storage(self, legacy: Path, config: Path, prelude: str = "") -> subprocess.CompletedProcess[str]:
+        return self.run_bash(
+            'source "$1"; ' + prelude + '\nif initialize_agent_of_empires_storage "$2" "$3"; then exit 0; else exit $?; fi',
+            str(COMMON), str(legacy), str(config),
         )
-        self.assert_success(result)
-        self.assertTrue(config.is_symlink())
-        self.assertEqual(os.readlink(config), str(persist))
-        self.assertEqual((persist / "config.toml").read_text(encoding="utf-8"), "theme = 'dark'\n")
-        self.assertEqual((persist / "state.toml").read_text(encoding="utf-8"), "preserved")
-        self.assertEqual(stat.S_IMODE((persist / "state.toml").stat().st_mode), 0o600)
+
+    def test_agent_of_empires_migration_and_state_survive_repeated_runs(self) -> None:
+        legacy = self.fixture.root / "persistent data" / "agent-of-empires"
+        config = self.fixture.home / ".config" / "agent-of-empires"
+        legacy.mkdir(parents=True)
+        config.mkdir(parents=True)
+        (legacy / "profiles/default").mkdir(parents=True)
+        (legacy / "profiles/default/sessions.json").write_text('{"sessions": []}\n')
+        (legacy / ".hidden").write_text("hidden\n")
+        (legacy / "state.toml").write_text("legacy\n")
+        (legacy / "state.toml").chmod(0o600)
+        (legacy / "profiles").chmod(0o700)
+        outside = self.fixture.root / "outside"
+        outside.write_text("never copy or modify\n")
+        (legacy / "reference").symlink_to(outside)
+        self.assert_success(self.run_aoe_storage(legacy, config))
+        self.assertFalse(config.is_symlink())
+        descriptor = os.open(config, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        os.close(descriptor)
+        self.assertEqual((config / "profiles/default/sessions.json").read_bytes(), (legacy / "profiles/default/sessions.json").read_bytes())
+        self.assertEqual((config / ".hidden").read_text(), "hidden\n")
+        self.assertEqual(stat.S_IMODE((config / "profiles").stat().st_mode), 0o700)
+        self.assertEqual(os.readlink(config / "reference"), str(outside))
+        (config / "state.toml").write_text("new state\n")
+        self.assert_success(self.run_aoe_storage(legacy, config))
+        self.assertEqual((config / "state.toml").read_text(), "new state\n")
+        self.assertEqual((legacy / "state.toml").read_text(), "legacy\n")
+        self.assertEqual(outside.read_text(), "never copy or modify\n")
+        self.assertEqual(stat.S_IMODE((config / "state.toml").stat().st_mode), 0o600)
+        self.assertFalse((config / ".dotfiles-aoe-migration-pending").exists())
+
+    def test_agent_of_empires_fresh_state_is_private_and_missing_only(self) -> None:
+        legacy = self.fixture.root / "missing"
+        config = self.fixture.root / "mounted"
+        config.mkdir()
+        self.assert_success(self.run_aoe_storage(legacy, config))
+        self.assertEqual((config / "state.toml").read_text(), "has_seen_welcome = true\n")
+        self.assertEqual(stat.S_IMODE((config / "state.toml").stat().st_mode), 0o600)
+        (config / "state.toml").write_text("owned by AoE\n")
+        self.assert_success(self.run_aoe_storage(legacy, config))
+        self.assertEqual((config / "state.toml").read_text(), "owned by AoE\n")
+        (config / "state.toml").unlink()
+        self.assert_success(self.run_aoe_storage(legacy, config))
+        self.assertEqual((config / "state.toml").read_text(), "has_seen_welcome = true\n")
+
+    def test_agent_of_empires_rejects_ambiguous_or_unsafe_storage(self) -> None:
+        for case in ("symlink-root", "file-root", "missing-root", "nonempty", "pending", "bad-marker", "symlink-marker", "symlink-legacy", "file-legacy", "special-file", "overlap", "reserved"):
+            with self.subTest(case=case):
+                base = self.fixture.root / case
+                legacy, config = base / "legacy", base / "config"
+                legacy.mkdir(parents=True)
+                config.mkdir()
+                (legacy / "state.toml").write_text("retain\n")
+                if case == "symlink-root":
+                    config.rmdir()
+                    config.symlink_to(legacy)
+                    with self.assertRaises(OSError):
+                        os.open(config, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                elif case == "file-root":
+                    config.rmdir()
+                    config.write_text("keep\n")
+                elif case == "missing-root":
+                    config.rmdir()
+                elif case in ("nonempty", "pending", "bad-marker"):
+                    name = {"nonempty": "sessions.json", "pending": ".dotfiles-aoe-migration-pending", "bad-marker": ".dotfiles-aoe-storage-v1"}[case]
+                    (config / name).write_text("keep\n")
+                elif case == "symlink-marker":
+                    (config / ".dotfiles-aoe-storage-v1").symlink_to(legacy / "state.toml")
+                elif case == "symlink-legacy":
+                    real = base / "real"
+                    legacy.rename(real)
+                    legacy.symlink_to(real)
+                elif case == "file-legacy":
+                    (legacy / "state.toml").unlink()
+                    legacy.rmdir()
+                    legacy.write_text("keep\n")
+                elif case == "special-file":
+                    os.mkfifo(legacy / "socket-like")
+                elif case == "overlap":
+                    config = legacy
+                elif case == "reserved":
+                    (legacy / ".dotfiles-aoe-storage.lock").write_text("keep\n")
+                result = self.run_aoe_storage(legacy, config)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("ERROR: AoE storage", result.stderr)
+                if legacy.is_dir():
+                    self.assertEqual((legacy / "state.toml").read_text(), "retain\n")
+                else:
+                    self.assertEqual(legacy.read_text(), "keep\n")
+                self.assertNotIn("retain\n", result.stderr)
+
+    def test_agent_of_empires_copy_failure_and_corruption_remain_incomplete(self) -> None:
+        for failure in ("copy", "verification", "state"):
+            with self.subTest(failure=failure):
+                base = self.fixture.root / failure
+                legacy, config = base / "legacy", base / "config"
+                legacy.mkdir(parents=True)
+                config.mkdir()
+                (legacy / "sessions.json").write_text("private sessions\n")
+                injection = {
+                    "copy": 'shutil.copy2=lambda *a, **kw: (_ for _ in ()).throw(OSError("private copy failure"))',
+                    "verification": 'shutil.copy2=lambda src, dst, **kw: pathlib.Path(dst).write_text("corrupt")',
+                    "state": 'original=os.open; os.open=lambda p, *a, **kw: (_ for _ in ()).throw(OSError("private state failure")) if str(p).endswith("state.toml") else original(p, *a, **kw)',
+                }[failure]
+                prelude = "python3() { command python3 -c 'import sys, shutil, pathlib, os; sys.argv=sys.argv[1:]; " + injection + "; exec(sys.stdin.read())' \"$@\"; }"
+                result = self.run_aoe_storage(legacy, config, prelude)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("private", result.stderr)
+                self.assertTrue((config / ".dotfiles-aoe-migration-pending").exists())
+                self.assertFalse((config / ".dotfiles-aoe-storage-v1").exists())
+                self.assertEqual((legacy / "sessions.json").read_text(), "private sessions\n")
+                self.assertNotEqual(self.run_aoe_storage(legacy, config).returncode, 0)
+
+    def test_agent_of_empires_concurrent_initialization_refuses_without_copy(self) -> None:
+        import fcntl
+        config = self.fixture.root / "mounted"
+        config.mkdir()
+        with (config / ".dotfiles-aoe-storage.lock").open("wb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.run_aoe_storage(self.fixture.root / "missing", config)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual([item.name for item in config.iterdir()], [".dotfiles-aoe-storage.lock"])
+
+    def test_agent_of_empires_mount_and_ownership_precede_initialization(self) -> None:
+        config = self.fixture.root / "mounted"
+        config.mkdir()
+        for failure in ("mount", "ownership", "none"):
+            with self.subTest(failure=failure):
+                result = self.run_bash(
+                    '''source "$1"
+sudo() { printf 'ownership\n'; [[ "$FAIL" != ownership ]]; }
+initialize_agent_of_empires_storage() { printf 'initialize\n'; }
+mountpoint() { printf 'mount\n'; [[ "$FAIL" != mount ]]; }
+if ensure_agent_of_empires_storage "$2" "$3"; then exit 0; else exit $?; fi''',
+                    str(COMMON), str(self.fixture.root / "missing"), str(config),
+                    env={**self.env, "FAIL": failure},
+                )
+                expected = {"mount": ["mount"], "ownership": ["mount", "ownership"], "none": ["mount", "ownership", "initialize"]}[failure]
+                self.assertEqual(result.stdout.splitlines(), expected)
+                self.assertEqual(result.returncode == 0, failure == "none")
+        result = self.run_bash(
+            'source "$1"; if ensure_agent_of_empires_storage "$2" "$3"; then exit 0; else exit $?; fi',
+            str(COMMON), str(self.fixture.root / "missing"), str(config),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("rebuild", result.stderr)
+        self.assertEqual(list(config.iterdir()), [])
+
+    def test_agent_of_empires_lifecycle_failure_stops_conditional_phases(self) -> None:
+        for source, phase in ((POST_CREATE, "post_create_persistence_phase"), (POST_START, "post_start_persistence_phase"), (POST_START, "post_start_runtime_configuration")):
+            with self.subTest(phase=phase):
+                result = self.run_bash(
+                    '''source "$1"
+step() { :; }; done_step() { :; }; mkdir() { :; }
+ensure_claude_persistence_links() { :; }
+install_claude_managed_asset_links() { :; }
+register_claude_mcp_servers() { :; }
+retire_mnemo_persistence_link() { :; }
+ensure_agent_of_empires_storage() { return 42; }
+ensure_opencode_persistence_links() { printf 'unexpected\n'; }
+ensure_beads_persistence_mounts() { printf 'unexpected\n'; }
+post_start_optional_integrations_phase() { printf 'unexpected\n'; }
+post_start_materialization_phase() { printf 'unexpected\n'; }
+if "$2" /fixture; then exit 0; else exit $?; fi''',
+                    str(source), phase,
+                )
+                self.assertEqual(result.returncode, 42, result.stderr)
+                self.assertNotIn("unexpected", result.stdout)
+
+    @unittest.skipUnless(CHEZMOI, "chezmoi is required")
+    def test_agent_of_empires_mount_is_shared_by_macos_and_wsl_renderings(self) -> None:
+        def configure(data: dict[str, object]) -> None:
+            data.update(CERTFILES_RAW="", CERTPATH="/fixture/keys")
+        for platform in ("macos", "wsl2"):
+            with self.subTest(platform=platform):
+                text = render_template(str(DEVCONTAINER_CONFIG.relative_to(REPO_ROOT)), platform, configure)
+                self.assertRegex(text, r'"source": "homelab-iac-aoe-data-volume",\s*"target": "/home/vscode/.config/agent-of-empires",\s*"type": "volume"')
+                self.assertIn('"source": "homelab-iac-data-volume"', text)
 
     def test_opencode_links_migrate_partial_state_and_stale_nested_link(self) -> None:
         persistent = self.fixture.root / "persistent data" / "opencode"
@@ -835,6 +1528,54 @@ retire_mnemo_persistence_link "$6" "$7"
         self.assertNotIn("OPENCODE_PROFILE=new", env_target.read_text())
         self.assertEqual(stat.S_IMODE(env_target.stat().st_mode), 0o600)
         self.assertFalse(mnemo_link.exists())
+
+    def homelab_npm_tool_specs(self) -> list[str]:
+        entries = NPM_PACKAGES.read_text(encoding="utf-8").splitlines()
+        specs = []
+        for name in ("pnpm", "markdownlint-cli2"):
+            matching = [entry for entry in entries if entry.split("@", 1)[0] == name]
+            self.assertEqual(len(matching), 1, (name, matching))
+            self.assertRegex(matching[0], rf"^{re.escape(name)}@\d+\.\d+\.\d+$")
+            specs.append(matching[0])
+        return specs
+
+    def test_homelab_npm_tools_install_globally_without_script_approvals(self) -> None:
+        specs = self.homelab_npm_tool_specs()
+        npm_log = self.fixture.root / "npm-args.jsonl"
+        write_executable(self.fixture.fake_bin / "npm", f"#!{sys.executable}\n"
+                         "import json, os, sys\n"
+                         "with open(os.environ['NPM_ARG_LOG'], 'a') as log:\n"
+                         "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n")
+        result = self.run_bash(
+            'set -e; source "$1"; shift; for spec do install_global_npm_package "$spec"; done',
+            str(POST_CREATE), *specs,
+            env={**self.env, "NPM_ARG_LOG": str(npm_log)},
+        )
+        self.assert_success(result)
+        self.assertEqual(
+            [json.loads(line) for line in npm_log.read_text(encoding="utf-8").splitlines()],
+            [["install", "-g", spec] for spec in specs],
+        )
+
+    def test_renovate_extracts_homelab_npm_tools(self) -> None:
+        specs = self.homelab_npm_tool_specs()
+        load_json = runpy.run_path(str(REPO_ROOT / "assets/check-ai-tooling.py"))["load_json"]
+        config = load_json(REPO_ROOT / "renovate.json5", jsonc=True)
+        relative = NPM_PACKAGES.relative_to(REPO_ROOT).as_posix()
+        text = NPM_PACKAGES.read_text(encoding="utf-8")
+        occurrences = []
+        for manager in config["customManagers"]:
+            if manager["customType"] != "regex" or not any(
+                re.search(pattern[1:-1], relative) for pattern in manager["managerFilePatterns"]
+            ):
+                continue
+            for expression in manager["matchStrings"]:
+                pattern = re.sub(r"\(\?<([A-Za-z_]+)>", r"(?P<\1>", expression)
+                for match in re.finditer(pattern, text):
+                    if match.groupdict().get("depName") in ("pnpm", "markdownlint-cli2"):
+                        occurrences.append((match.group("depName"), match.group("currentValue"),
+                                            manager.get("datasourceTemplate")))
+        self.assertCountEqual(occurrences, [(*spec.split("@"), "npm") for spec in specs])
 
     def test_global_npm_install_timing_preserves_failures(self) -> None:
         fake_bin = self.fixture.root / "fake bin"

@@ -77,6 +77,32 @@ async function fixture(t) {
   return { temporary, worktree, global, sourceRoot, state, ctx, write, managed, config, project, resolver, env, ancestry, traces };
 }
 
+async function directorySymlinkAvailable(t, scratch) {
+  const probe = await fs.mkdtemp(path.join(scratch, 'symlink-probe-'));
+  const target = path.join(probe, 'target'), alias = path.join(probe, 'alias');
+  const sentinel = 'Synthetic directory-symlink sentinel';
+  try {
+    await fs.mkdir(target);
+    await fs.writeFile(path.join(target, 'sentinel.txt'), sentinel);
+    const canonicalTarget = await fs.realpath(target);
+    let operation = 'creation';
+    try {
+      await fs.symlink(target, alias, 'dir');
+      operation = 'traversal';
+      assert.equal(await fs.realpath(alias), canonicalTarget);
+      assert.ok((await fs.stat(alias)).isDirectory());
+      assert.equal(await fs.readFile(path.join(alias, 'sentinel.txt'), 'utf8'), sentinel);
+      return true;
+    } catch (error) {
+      if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'ENOTSUP', 'ENOSYS', 'UNKNOWN'].includes(error.code)) throw error;
+      assert.ok((await fs.stat(target)).isDirectory());
+      assert.equal(await fs.readFile(path.join(target, 'sentinel.txt'), 'utf8'), sentinel);
+      t.skip(`not verified on windows: directory-symlink ${operation} unavailable (${error.code}; sshd/non-admin link capability)`);
+      return false;
+    }
+  } finally { await fs.rm(probe, { recursive: true, force: true }); }
+}
+
 test('JSONC strings, escapes, comments and trailing commas preserve meaning', () => {
   const parsed = parseJsonc('{/* header */ "url":"https://x/a,}", "quote":"\\\"//", "list":[1,], // end\n}');
   assert.equal(parsed.url, 'https://x/a,}');
@@ -146,12 +172,15 @@ test('prepared-source options do not change unrelated handwritten provenance or 
 
 test('source-root symlink alias preserves relative ownership', async t => {
   const f = await fixture(t);
+  if (!await directorySymlinkAvailable(t, f.temporary)) return;
   await f.managed('agents/reviewer.md');
   const alias = path.join(f.temporary, 'alias');
   await fs.symlink(f.sourceRoot, alias, 'dir');
   const execute = async (command, args) => command === 'git' ? f.worktree : args.length === 1 ? alias :
     path.join(alias, 'private_dot_config/opencode/agents/reviewer.md');
-  assert.equal((await f.resolver({ execute }).resolve('reviewer')).sourceDefinition, 'private_dot_config/opencode/agents/reviewer.md');
+  assert.deepEqual(await f.resolver({ execute }).resolve('reviewer'), {
+    sourceDefinition: 'private_dot_config/opencode/agents/reviewer.md', sourceDigest: hash(f.state.system),
+  });
 });
 
 test('active worktree ancestors are discovered without consulting common project root', async t => {
@@ -406,19 +435,51 @@ test('cancelled regular-file open closes the late handle', async t => {
   assert.equal(closed, true);
 });
 
-test('special-file replacement between validation and open is nonblocking and rejected', async t => {
-  const f = await fixture(t);
-  const file = await f.project();
-  let closed = false;
-  const io = { ...fs, async open(target, flags) {
-    const handle = await fs.open(target, flags);
-    if (target !== file) return handle;
-    assert.ok(flags & (await import('node:fs')).constants.O_NONBLOCK);
-    return { stat: async () => ({ isFile: () => false }), close: async () => { closed = true; await handle.close(); } };
-  } };
-  assert.deepEqual(await f.resolver({ io }).resolve('reviewer'), {});
-  assert.equal(closed, true);
-});
+for (const mode of ['non-regular', 'stat-error']) {
+  test(mode === 'non-regular' ? 'special-file replacement between validation and open is rejected and closed' :
+    'post-transfer stat error is sanitized and closes the acquired regular-file handle', async t => {
+    const f = await fixture(t);
+    const file = await f.project();
+    const observedFlags = [];
+    let acquired, statCalls = 0, closeCalls = 0, closed = false;
+    const io = { ...fs, async open(target, flags) {
+      const handle = await fs.open(target, flags);
+      if (target !== file) return handle;
+      acquired = handle;
+      observedFlags.push(flags);
+      return {
+        async stat() {
+          statCalls++;
+          if (mode === 'stat-error') throw new Error('synthetic post-transfer stat failure');
+          return { isFile: () => false };
+        },
+        async close() { closeCalls++; await handle.close(); closed = true; },
+      };
+    } };
+    const resolver = f.resolver({ io });
+    let observation;
+    try {
+      observation = resolver.observe('reviewer');
+      const result = await observation.result;
+      assert.equal(await observation.settled, undefined);
+      assert.deepEqual(result, {});
+      assert.ok(acquired);
+      assert.equal(observedFlags.length, 1);
+      assert.equal(statCalls, 1);
+      assert.equal(closeCalls, 1);
+      assert.equal(closed, true);
+      if (Number.isInteger(constants.O_NONBLOCK) && constants.O_NONBLOCK !== 0) {
+        assert.ok(observedFlags[0] & constants.O_NONBLOCK);
+      } else {
+        t.diagnostic(`not verified on ${process.platform === 'win32' ? 'windows' : process.platform}: native O_NONBLOCK unavailable; rejection and explicit cleanup remain verified`);
+      }
+    } finally {
+      resolver.dispose();
+      if (acquired && !closed) await acquired.close();
+      await observation?.settled;
+    }
+  });
+}
 
 test('inflight bound admits at most 128 lookups and disposal releases callers', async t => {
   const f = await fixture(t);
@@ -756,42 +817,81 @@ test('observe no-work cases settle without issuing I/O', async t => {
 
 test('observe and resolve share actual pending capacity and recover only after drain', async t => {
   const f = await fixture(t);
-  const held = [];
+  const held = [], unhandled = [];
+  const listener = error => unhandled.push(error);
+  const initialAbort = new AbortController(), recoveredAbort = new AbortController();
+  let admitInitial, admitRecovered;
+  const initialIssued = new Promise(resolve => { admitInitial = resolve; });
+  const recoveredIssued = new Promise(resolve => { admitRecovered = resolve; });
+  const bounded = async promise => {
+    let timer;
+    try {
+      return await Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('source capacity barrier timed out')), 5000);
+      })]);
+    } finally { clearTimeout(timer); }
+  };
   let issued = 0;
   const io = { ...fs, realpath() {
     issued++;
-    return new Promise((resolve, reject) => held.push({ resolve, reject }));
+    const promise = new Promise((resolve, reject) => held.push({ resolve, reject }));
+    if (issued === 128) admitInitial();
+    if (issued === 129) admitRecovered();
+    return promise;
   } };
   const resolver = f.resolver({ io });
-  const observations = Array.from({ length: 64 }, () => resolver.observe('reviewer', { deadline: Date.now() + 40 }));
-  const direct = Array.from({ length: 64 }, () => resolver.resolve('reviewer', { deadline: Date.now() + 40 }));
-  const results = await Promise.all([...observations.map(value => value.result), ...direct]);
-  assert.ok(results.every(value => Object.keys(value).length === 0));
-  assert.equal(issued, 128);
-  const denied = resolver.observe('reviewer');
-  assert.deepEqual(await denied.result, {});
-  assert.equal(await denied.settled, undefined);
-  assert.equal(issued, 128);
-  for (const [index, entry] of held.entries()) {
-    if (index % 2) entry.reject(new Error('synthetic late failure'));
-    else entry.resolve(f.global);
+  const observations = [], direct = [];
+  let recovered;
+  process.on('unhandledRejection', listener);
+  try {
+    observations.push(...Array.from({ length: 64 }, () => resolver.observe('reviewer', { signal: initialAbort.signal })));
+    direct.push(...Array.from({ length: 64 }, () => resolver.resolve('reviewer', { signal: initialAbort.signal })));
+    let settled = 0;
+    for (const observation of observations) void observation.settled.then(() => { settled++; });
+    await bounded(initialIssued);
+    assert.equal(issued, 128);
+    initialAbort.abort();
+    const results = await bounded(Promise.all([...observations.map(value => value.result), ...direct]));
+    assert.ok(results.every(value => Object.keys(value).length === 0));
+    assert.equal(settled, 0);
+    const denied = resolver.observe('reviewer');
+    observations.push(denied);
+    assert.deepEqual(await bounded(denied.result), {});
+    assert.equal(await bounded(denied.settled), undefined);
+    assert.equal(issued, 128);
+    for (const [index, entry] of held.entries()) {
+      if (index % 2) entry.reject(new Error('synthetic late failure'));
+      else entry.resolve(f.global);
+    }
+    await bounded(Promise.all(observations.map(value => value.settled)));
+    await bounded(new Promise(resolve => setImmediate(resolve)));
+    assert.equal(settled, 64);
+    recovered = resolver.observe('reviewer', { signal: recoveredAbort.signal });
+    let drained = false;
+    void recovered.settled.then(() => { drained = true; });
+    await bounded(recoveredIssued);
+    assert.equal(issued, 129);
+    recoveredAbort.abort();
+    assert.deepEqual(await bounded(recovered.result), {});
+    assert.equal(drained, false);
+    resolver.dispose();
+    assert.equal(drained, false);
+    held[128].reject(new Error('synthetic failure after disposal'));
+    assert.equal(await bounded(recovered.settled), undefined);
+    assert.equal(drained, true);
+    const disposed = resolver.observe('reviewer');
+    assert.deepEqual(await bounded(disposed.result), {});
+    assert.equal(await bounded(disposed.settled), undefined);
+    assert.equal(issued, 129);
+  } finally {
+    resolver.dispose(); initialAbort.abort(); recoveredAbort.abort();
+    for (const entry of held) entry.reject(new Error('synthetic capacity fixture cleanup'));
+    try {
+      await bounded(Promise.all([...observations.map(value => value.settled), ...direct, recovered?.settled]));
+      await bounded(new Promise(resolve => setImmediate(resolve)));
+      assert.deepEqual(unhandled, []);
+    } finally { process.off('unhandledRejection', listener); }
   }
-  await Promise.all(observations.map(value => value.settled));
-  await new Promise(resolve => setImmediate(resolve));
-  const recovered = resolver.observe('reviewer', { deadline: Date.now() + 40 });
-  assert.deepEqual(await recovered.result, {});
-  assert.equal(issued, 129);
-  let drained = false;
-  void recovered.settled.then(() => { drained = true; });
-  resolver.dispose();
-  assert.equal(drained, false);
-  held[128].reject(new Error('synthetic failure after disposal'));
-  assert.equal(await recovered.settled, undefined);
-  assert.equal(drained, true);
-  const disposed = resolver.observe('reviewer');
-  assert.deepEqual(await disposed.result, {});
-  assert.equal(await disposed.settled, undefined);
-  assert.equal(issued, 129);
 });
 
 function scriptAncestorFile(f, rel, bytes, ancestor = path.dirname(f.temporary)) {
@@ -877,17 +977,20 @@ test('scripted final-link lstat and readlink never follow the target', async t =
 });
 
 test('scripted O_NOFOLLOW open rejects the final link with ELOOP before target access', async t => {
+  if (!Number.isInteger(constants.O_NOFOLLOW) || constants.O_NOFOLLOW === 0) {
+    t.skip(`not verified on ${process.platform === 'win32' ? 'windows' : process.platform}: native O_NOFOLLOW unavailable`);
+    return;
+  }
   const f = await fixture(t), parent = path.dirname(f.temporary);
   const link = path.join(parent, 'facade-link'), target = path.join(parent, 'facade-target');
   const facade = createSourceAncestryIO({ scratchRoots: [f.temporary], entries: new Map([
     [link, { type: 'symlink', target }], [target, 'Synthetic target bytes'],
   ]) });
-  assert.ok(constants.O_NOFOLLOW);
   await assert.rejects(facade.io.open(link, constants.O_RDONLY | constants.O_NOFOLLOW), { code: 'ELOOP' });
   assert.ok(!facade.trace.some(query => query.path === target));
 });
 
-test('scripted parent links are followed for child access including O_NOFOLLOW', async t => {
+test('scripted parent links are followed for child access', async t => {
   const f = await fixture(t), parent = path.dirname(f.temporary);
   const alias = path.join(parent, 'facade-alias'), target = path.join(parent, 'facade-directory');
   const file = path.join(target, 'body.md'), link = path.join(target, 'leaf-link');
@@ -895,7 +998,7 @@ test('scripted parent links are followed for child access including O_NOFOLLOW',
     [alias, { type: 'symlink', target }], [target, { type: 'directory' }],
     [file, 'Synthetic child bytes'], [link, { type: 'symlink', target: 'body.md' }],
   ]) });
-  const handle = await facade.io.open(path.join(alias, 'body.md'), constants.O_RDONLY | constants.O_NOFOLLOW);
+  const handle = await facade.io.open(path.join(alias, 'body.md'), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   const buffer = Buffer.alloc((await handle.stat()).size);
   await handle.read(buffer, 0, buffer.length, 0);
   await handle.close();
@@ -991,6 +1094,7 @@ for (const section of ['agents', 'agent', 'mode']) {
 
 test('duplicate eligible Markdown root aliases emit one verified physical source', async t => {
   const f = await fixture(t);
+  if (!await directorySymlinkAvailable(t, f.temporary)) return;
   await f.managed('agents/reviewer.md');
   const alias = path.join(f.temporary, 'markdown-alias');
   await fs.symlink(f.global, alias, 'dir');
@@ -1002,6 +1106,7 @@ test('duplicate eligible Markdown root aliases emit one verified physical source
 
 test('a canonical ancestor root already reached through an eligible alias stays eligible', async t => {
   const f = await fixture(t);
+  if (!await directorySymlinkAvailable(t, f.temporary)) return;
   const canonical = path.join(f.temporary, '.opencode');
   await fs.mkdir(canonical);
   await fs.rmdir(f.global);
@@ -1117,6 +1222,7 @@ test('nested mode files outside the flat host shape are not competitors', async 
 
 test('configured eligible aliases deduplicate only verified physical root identity', async t => {
   const f = await fixture(t);
+  if (!await directorySymlinkAvailable(t, f.temporary)) return;
   await f.managed('prompts/reviewer.md');
   await f.config({ agents: { reviewer: { system: '{file:prompts/reviewer.md}' } } });
   const alias = path.join(f.temporary, 'global-alias');

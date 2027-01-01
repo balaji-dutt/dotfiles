@@ -2,7 +2,7 @@
 
 ## macOS-first readiness packet: not ready for cutover
 
-**dots-366p** records an inactive macOS-native candidate for OpenCode **2.4.5**
+**dots-366p** records an inactive macOS-native packet at reference **2.4.5**
 and upstream DCP **3.2.2**. The [Mac readiness runbook](opencode-v2-macos-cutover.md)
 captures committed inputs, proposed exact plugin/client versions, retained public
 v2/v1 archives and the required operational decisions. No runnable aggregate is
@@ -13,11 +13,23 @@ All ten approved model/variant choices and the declared default document stream
 are source-qualified with offline composition evidence. Native live Promptfoo
 remains unavailable, not missing content. Owner 15 blocked rows/aggregate and
 historical input packets stay frozen. Runtime policy/account/catalog, composed
-profiles, AT/HL prerequisites, unwaived enabled review-loop evidence, source
+profiles, AT/HL prerequisites, source
 landing and full package/state recovery remain unresolved. OpenCode **1.19.6
 remains active and Homebrew-pinned** on the observed Mac. See the runbook's
 [consumer intake boundary](opencode-v2-macos-cutover.md#consumer-intake-and-source-qualification)
 for exact artifacts, choices and checks.
+
+That preparation reference remains immutable. The approved operator handoff
+will freeze the official stable Homebrew v2 recipe at cutover, rather than
+silently use the reference version as the installation target.
+
+The dotfiles real-dependency enabled review-loop fixture passed on the
+integrated source: **ten consumer tests passed, no skips**. The historical
+CC Safety Net blocker is resolved and the temporary exception removed. Normal
+isolation preserves only the explicit prepared-package input; ordinary suites
+without it still report the enabled case as unverified. Homelab's reported
+fixture gap is carried forward as directed, not claimed passed. See the
+[consumer evidence record](opencode-v2-review-loop-adoption.md#current-consumer-evidence).
 
 The planned route is first-party Claude Agent, not ex-machina/auth-choice; cited
 search uses OpenAI login then a configured Anthropic API key. Seven retirements
@@ -160,7 +172,7 @@ exclusivity. Current-instance tools cannot review old or custom logs. The
 [capture usage contract](../../private_dot_config/opencode/compat/USAGE.md#opt-in-permission-capture)
 documents controls, redaction limits and the separate activation decision.
 
-## Imported, verification incomplete: repository review-loop v2
+## Imported and verified offline: repository review-loop v2
 
 **dots-djhe** imports the immutable agentic-tooling snapshot at
 `263c5a1137584b2840be6463c0a1d2012710de28` into the repo-only
@@ -172,15 +184,12 @@ plugins, configuration, policy and tests are unchanged.
 
 The [adoption record](opencode-v2-review-loop-adoption.md) documents the user's
 specific public-inclusion authorization, without MIT relicensing or blanket
-authorization for later snapshots. Integrity and dependency-free inert checks
-pass. The required real-dependency enabled fixture remains unverified after
-dependency preparation was blocked by CC Safety Net #319. The inactive import
-is committed at the unchanged review-loop checkpoint
-`bccfca43f23b330795b1980b0f91ca602724f917` with available checks;
-that does not waive the enabled test, authorize activation or establish completed
-adoption or global migration readiness. Adopting without the test requires a
-later explicit user decision. The #319 enabled-test blocker remains unwaived and
-independent of source restoration; no denied preparation retry is authorized.
+authorization for later snapshots. The unchanged review-loop checkpoint is
+`bccfca43f23b330795b1980b0f91ca602724f917`. Its original enabled-test gap is now
+closed without a waiver: the required local fixture passed using the actual
+policy and frozen dependencies, and all ten consumer tests passed on the
+integrated source. This is offline consumer evidence, not a live native-host
+or provider qualification, activation or global migration readiness.
 
 Clearing remains **best-effort marker clearing, not verified review coverage**.
 The owner's workspace, association, background and manual/external mutation
@@ -204,7 +213,7 @@ its dependency-upkeep process are no longer planned for v2 cutover. Existing
 inactive auth assets are retained; this does not remove the active v1 bridge or
 authorize a provider/configuration switch.
 
-The first-party Claude choice and the three previously selected retirements
+The first-party Claude choice and the seven approved retirements
 remain separate future cutover decisions; this integration executes none of them.
 An overall migration guide is still deferred until those workstreams are ready.
 

@@ -9,6 +9,18 @@
     LANG: C
 
   tasks:
+    - name: Remove eza apt repository
+      become: true
+      ansible.builtin.file:
+        path: /etc/apt/sources.list.d/gierens.list
+        state: absent
+
+    - name: Remove eza GPG key
+      become: true
+      ansible.builtin.file:
+        path: /etc/apt/keyrings/gierens.gpg
+        state: absent
+
     - name: Ensure locales package is installed
       become: true
       ansible.builtin.apt:
@@ -116,6 +128,11 @@
       arm64: arm64
     lazygit_arch: "{{ lazygit_arch_map[deb_arch] | default('x86_64') }}"
 
+    eza_arch_map:
+      amd64: x86_64
+      arm64: aarch64
+    eza_arch: "{{ eza_arch_map[deb_arch] | default('x86_64') }}"
+
     # Pinned by chezmoi (.chezmoidata.yaml) and passed via -e on the
     # ansible-playbook command line. Renovate keeps it current.
     lazygit_version: "{{ lazygit_version | default('') }}"
@@ -221,11 +238,31 @@
         mode: "0644"
         content: |
           # Managed by ansible/wsl-playbook.yml. Pin lives in .chezmoidata.yaml.
-          [tools]
-          "github:DeusData/codebase-memory-mcp" = "{{ codebase_memory_mcp_version }}"
+          [tools."github:DeusData/codebase-memory-mcp"]
+          version = "{{ codebase_memory_mcp_version }}"
+
+          [tools."github:DeusData/codebase-memory-mcp".platforms]
+          linux-x64 = { asset_pattern = "codebase-memory-mcp-linux-amd64-portable.tar.gz" }
+          linux-arm64 = { asset_pattern = "codebase-memory-mcp-linux-arm64-portable.tar.gz" }
 
     - name: Install mise tools from global config
       ansible.builtin.command: mise install -y
+
+    # mise 2026.12.18 and older apply changed asset options only with --force.
+    - name: Check that codebase-memory-mcp starts
+      ansible.builtin.command: mise exec -- codebase-memory-mcp --version
+      register: codebase_memory_mcp_probe
+      changed_when: false
+      failed_when: false
+
+    - name: Reinstall codebase-memory-mcp when it does not start
+      ansible.builtin.command: mise install --force github:DeusData/codebase-memory-mcp
+      when: codebase_memory_mcp_probe.rc != 0
+
+    - name: Verify reinstalled codebase-memory-mcp starts
+      ansible.builtin.command: mise exec -- codebase-memory-mcp --version
+      changed_when: false
+      when: codebase_memory_mcp_probe.rc != 0
 
     - name: Ensure Promptfoo runtime directory exists
       ansible.builtin.file:
@@ -689,6 +726,78 @@
             path: "{{ gh_extract_dir.path | default('') }}"
             state: absent
           when: (gh_extract_dir.path | default('')) | length > 0
+
+    - name: Check installed eza version
+      ansible.builtin.command: "{{ local_bin }}/eza --version"
+      register: eza_version_cmd
+      changed_when: false
+      failed_when: false
+
+    - name: Parse installed eza version
+      ansible.builtin.set_fact:
+        eza_installed_version: >-
+          {{
+            (eza_version_cmd.stdout | default(''))
+            | regex_search('[0-9]+\.[0-9]+\.[0-9]+')
+            | default('')
+          }}
+
+    - name: Install or upgrade eza
+      when: (eza_installed_version | default('')) != versions.eza
+      block:
+        - name: Create temporary directory for eza extraction
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: eza
+          register: eza_extract_dir
+
+        - name: Download and extract eza release archive
+          ansible.builtin.unarchive:
+            src: "https://github.com/eza-community/eza/releases/download/v{{ versions.eza }}/eza_{{ eza_arch }}-unknown-linux-gnu.tar.gz"
+            dest: "{{ eza_extract_dir.path }}"
+            remote_src: true
+
+        - name: Install eza binary to local bin
+          ansible.builtin.copy:
+            src: "{{ eza_extract_dir.path }}/eza"
+            dest: "{{ local_bin }}/eza"
+            mode: "0755"
+            remote_src: true
+
+        - name: Verify installed eza version
+          ansible.builtin.command: "{{ local_bin }}/eza --version"
+          register: eza_verify_cmd
+          changed_when: false
+
+        - name: Parse verified eza version
+          ansible.builtin.set_fact:
+            eza_verified_version: >-
+              {{
+                (eza_verify_cmd.stdout | default(''))
+                | regex_search('[0-9]+\.[0-9]+\.[0-9]+')
+                | default('')
+              }}
+
+        - name: Assert eza version matches package pin
+          ansible.builtin.assert:
+            that:
+              - eza_verified_version == versions.eza
+            fail_msg: >-
+              eza version mismatch after install
+              (wanted {{ versions.eza }}, got {{ eza_verified_version | default('unknown') }})
+
+      always:
+        - name: Remove temporary eza extraction directory
+          ansible.builtin.file:
+            path: "{{ eza_extract_dir.path | default('') }}"
+            state: absent
+          when: (eza_extract_dir.path | default('')) | length > 0
+
+    - name: Remove apt eza package
+      become: true
+      ansible.builtin.apt:
+        name: eza
+        state: absent
 
     - name: Check installed GitLab CLI version
       ansible.builtin.command: "{{ local_bin }}/glab version"

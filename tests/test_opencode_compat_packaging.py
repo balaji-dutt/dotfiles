@@ -9,48 +9,13 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from tests.support.fixtures import isolated_environment
+from tests.support.opencode_compat_assets import ATTESTATION_SUPPORT, FILES
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "private_dot_config/opencode"
 MIRROR = ROOT / "private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode"
-FILES = (
-    "compat/USAGE.md",
-    "compat/auth-choice/package.json",
-    "compat/auth-choice/package-lock.json",
-    "compat/auth-choice/server.js",
-    "compat/auth-choice/compat.mjs",
-    "compat/auth-choice/auth/server.js",
-    "compat/dcp-output/package.json",
-    "compat/dcp-output/server.js",
-    "compat/dcp-output/filter.mjs",
-    "compat/agent-identity/package.json",
-    "compat/agent-identity/server.js",
-    "compat/agent-attestation/package.json",
-    "compat/agent-attestation/server.js",
-    "compat/agent-attestation/collector.mjs",
-    "compat/agent-attestation/capture.mjs",
-    "compat/agent-attestation/sources.mjs",
-    "compat/websearch-cited/package.json",
-    "compat/websearch-cited/server.js",
-    "compat/websearch-cited/options.mjs",
-    "compat/websearch-cited/credentials.mjs",
-    "compat/websearch-cited/transport.mjs",
-    "compat/websearch-cited/example-options.json",
-    "compat/permission-capture/package.json",
-    "compat/permission-capture/server.js",
-    "compat/permission-capture/capture.mjs",
-    "compat/permission-capture/records.mjs",
-    "compat/permission-capture/storage.mjs",
-)
 ADAPTERS = ("agent-identity", "agent-attestation", "websearch-cited", "permission-capture")
-ATTESTATION_SUPPORT = (
-    "attestation/approvals.mjs",
-    "attestation/shared/commands.mjs",
-    "attestation/shared/process.mjs",
-    "attestation/shared/records.mjs",
-    "attestation/shared/storage.mjs",
-)
 AUTH = "@ex-machina/opencode-anthropic-auth"
 AUTH_RANGE = ">=2.0.0-0 <3.0.0"
 
