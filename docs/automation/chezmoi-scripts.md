@@ -37,7 +37,7 @@ Chezmoi executes scripts in `.chezmoiscripts/` based on filename conventions.
 | `run_after_macos-nfs-config.sh.tmpl` | after | macOS system NFSv4 client default reconciliation |
 | `run_after_macos-home-ssh.sh.tmpl` | after | opt-in macOS Remote Login toggle for the home wired network |
 | `run_after_macos-opencode-pin.sh.tmpl` | after | hold an installed stable OpenCode v1 with Homebrew |
-| `run_after_macos-ffpwa-runtime.sh.tmpl` | after | refresh the FirefoxPWA runtime and web apps when Firefox is newer |
+| `run_after_macos-ffpwa-runtime.sh.tmpl` | after | refresh the FirefoxPWA runtime and web apps and sign the app launchers when Firefox is newer |
 | `run_after_update_copyq.sh.tmpl` | after | CopyQ refresh |
 | `run_after_50-publish-devcontainer-overlays-wsl.sh.tmpl` | after | Debian WSL2 devcontainer overlays |
 | `run_after_windows-beads-client.ps1.tmpl` | after | Windows Beads client environment wiring |

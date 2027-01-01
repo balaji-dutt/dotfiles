@@ -48,6 +48,39 @@ This page lists the main managed targets expected on macOS.
 | FirefoxPWA refresh | `~/bin/ffpwa-refresh` | `bin/executable_ffpwa-refresh`, `.chezmoiscripts/run_after_macos-ffpwa-runtime.sh.tmpl` |
 | OpenUsage telemetry | `~/.config/openusage/hooks/claude-hook.sh`, `~/.config/opencode/plugins/openusage-telemetry.ts` | `.chezmoiscripts/run_after_macos-openusage-integrations.sh.tmpl` |
 
+## FirefoxPWA Local Network Access
+
+A FirefoxPWA web app for a LAN host can fail to connect while regular Firefox
+opens the same URL and the app is switched on under System Settings > Privacy &
+Security > Local Network. firefoxpwa compiles a launcher for each web app
+without signing the finished bundle, so macOS identifies the running launcher as
+`loader` and does not apply the permission saved under the app's bundle ID.
+
+`ffpwa-refresh sites` signs every launcher with its own bundle ID after updating
+the web apps, and `runtime` and `auto` finish with the same step. macOS keeps a
+saved permission when a launcher is rebuilt and signed this way. Updating a web
+app any other way, such as from the browser extension, rebuilds its launcher
+unsigned. Quit all web apps, then sign the launchers again:
+
+```sh
+ffpwa-refresh sign
+```
+
+If the app still cannot connect:
+
+1. Quit it, select its entry in the Local Network list, and click **-**.
+2. Open it from its icon and click **Allow** when macOS asks. The first page
+   load can fail while the prompt is open, so reload the page.
+
+To check whether the launcher is the cause, quit the app and start it from a
+terminal that has Local Network access. This bypasses the launcher:
+
+```sh
+firefoxpwa site launch --direct-launch <web-app-id>
+```
+
+`firefoxpwa profile list` prints the web app IDs.
+
 ## OpenUsage Telemetry
 
 The Brewfile installs two unrelated products named OpenUsage: the

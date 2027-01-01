@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -35,6 +36,7 @@ PROFILE_LIST = (
     "Apps:\n"
     + "".join(f"- {name}: {url} ({ulid})\n" for ulid, name, url in SITES)
 )
+SITE_BUNDLE_PREFIX = "si.filips.firefoxpwa.site."
 FAKE_FIREFOXPWA = f"""#!{sys.executable}
 import json, os, pathlib, sys
 args = sys.argv[1:]
@@ -60,6 +62,29 @@ with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as handle:
     handle.write(json.dumps(["pgrep", *sys.argv[1:]]) + "\\n")
 raise SystemExit(int(os.environ.get("FAKE_PGREP_EXIT", "1")))
 """
+FAKE_PLUTIL = f"""#!{sys.executable}
+import plistlib, sys
+with open(sys.argv[-1], "rb") as handle:
+    print(plistlib.load(handle)[sys.argv[2]])
+"""
+FAKE_CODESIGN = f"""#!{sys.executable}
+import json, os, pathlib, sys
+args = sys.argv[1:]
+app = pathlib.Path(args[-1])
+state = app / "signature"
+if "--sign" in args:
+    with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(["codesign", *args]) + "\\n")
+    if app.stem == os.environ.get("FAKE_FAIL_SIGN"):
+        sys.stderr.write("fake signing failure\\n")
+        raise SystemExit(1)
+    state.write_text(args[args.index("--identifier") + 1], encoding="utf-8")
+    raise SystemExit(0)
+if not state.exists():
+    raise SystemExit(1)
+if "-dv" in args:
+    sys.stderr.write("Executable=loader\\nIdentifier=" + state.read_text(encoding="utf-8") + "\\nSignature=adhoc\\n")
+"""
 
 
 def write_ini(path: Path, version: str) -> None:
@@ -83,6 +108,8 @@ class FfpwaRefreshCommandTests(unittest.TestCase):
         self.firefox_ini = self.firefox_app / "Contents/Resources/application.ini"
         write_executable(self.fixture.fake_bin / "firefoxpwa", FAKE_FIREFOXPWA)
         write_executable(self.fixture.fake_bin / "pgrep", FAKE_PGREP)
+        write_executable(self.fixture.fake_bin / "plutil", FAKE_PLUTIL)
+        write_executable(self.fixture.fake_bin / "codesign", FAKE_CODESIGN)
         self.env = dict(self.fixture.env)
         self.env.update(
             {
@@ -112,6 +139,26 @@ class FfpwaRefreshCommandTests(unittest.TestCase):
 
     def site_updates(self) -> list[str]:
         return [call[2] for call in self.calls() if call[:2] == ["site", "update"]]
+
+    def write_app(self, name: str, bundle_id: str, signed_as: str | None = None) -> Path:
+        app = self.fixture.home / "Applications" / f"{name}.app"
+        (app / "Contents").mkdir(parents=True)
+        with (app / "Contents/Info.plist").open("wb") as handle:
+            plistlib.dump({"CFBundleIdentifier": bundle_id}, handle)
+        if signed_as is not None:
+            (app / "signature").write_text(signed_as, encoding="utf-8")
+        return app
+
+    def write_site_apps(self) -> None:
+        for ulid, name, _ in SITES:
+            self.write_app(name, f"{SITE_BUNDLE_PREFIX}{ulid}", "loader")
+
+    def signings(self) -> list[tuple[str, str]]:
+        return [
+            (Path(call[-1]).stem, call[call.index("--identifier") + 1])
+            for call in self.calls()
+            if call[0] == "codesign"
+        ]
 
     def assert_no_install(self) -> None:
         self.assertNotIn(["runtime", "install"], self.calls())
@@ -239,6 +286,90 @@ class FfpwaRefreshCommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("quit them and run ffpwa-refresh runtime again", result.stderr)
         self.assert_no_install()
+
+    def test_sign_uses_each_bundle_id_and_ignores_other_apps(self) -> None:
+        self.write_site_apps()
+        self.write_app("Unrelated", "com.example.unrelated", "loader")
+        self.write_app("Near Match", f"{SITE_BUNDLE_PREFIX}not-a-ulid", "loader")
+
+        result = self.run_command("sign")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertCountEqual(
+            self.signings(), [(name, f"{SITE_BUNDLE_PREFIX}{ulid}") for ulid, name, _ in SITES]
+        )
+        self.assertIn("Signed 3 of 3 web app launchers; 0 already signed", result.stdout)
+        self.assertEqual(self.site_updates(), [])
+
+    def test_sign_skips_launchers_already_signed_correctly(self) -> None:
+        for index, (ulid, name, _) in enumerate(SITES):
+            bundle_id = f"{SITE_BUNDLE_PREFIX}{ulid}"
+            self.write_app(name, bundle_id, None if index == 0 else bundle_id)
+
+        result = self.run_command("sign")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.signings(), [(SITES[0][1], f"{SITE_BUNDLE_PREFIX}{SITES[0][0]}")])
+        self.assertIn("Signed 1 of 3 web app launchers; 2 already signed", result.stdout)
+
+    def test_sign_succeeds_without_web_apps(self) -> None:
+        result = self.run_command("sign")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.signings(), [])
+
+    def test_sign_refuses_while_web_apps_run(self) -> None:
+        self.write_site_apps()
+        self.env["FAKE_PGREP_EXIT"] = "0"
+
+        result = self.run_command("sign")
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("quit them and run ffpwa-refresh sign again", result.stderr)
+        self.assertEqual(self.signings(), [])
+
+    def test_sign_continues_past_a_failure_and_exits_nonzero(self) -> None:
+        self.write_site_apps()
+        self.env["FAKE_FAIL_SIGN"] = SITES[1][1]
+
+        result = self.run_command("sign")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertCountEqual([name for name, _ in self.signings()], [name for _, name, _ in SITES])
+        self.assertIn("Signing BookFusion failed: fake signing failure", result.stderr)
+        self.assertIn("ERROR: Failed to sign: BookFusion", result.stderr)
+        self.assertIn("Signed 2 of 3 web app launchers", result.stdout)
+
+    def test_sites_signs_after_updating_even_when_an_update_fails(self) -> None:
+        self.write_site_apps()
+        self.env["FAKE_FAIL_SITE"] = SITES[1][0]
+
+        result = self.run_command("sites")
+
+        self.assertEqual(result.returncode, 1)
+        kinds = ["sign" if call[0] == "codesign" else "update" for call in self.calls()
+                 if call[0] == "codesign" or call[:2] == ["site", "update"]]
+        self.assertEqual(kinds, ["update"] * 3 + ["sign"] * 3)
+
+    def test_sites_fails_when_signing_fails(self) -> None:
+        self.write_site_apps()
+        self.env["FAKE_FAIL_SIGN"] = SITES[0][1]
+
+        result = self.run_command("sites")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Updated 3 of 3 web apps", result.stdout)
+        self.assertIn("ERROR: Failed to sign: Toodledo", result.stderr)
+
+    def test_auto_signs_after_a_runtime_refresh(self) -> None:
+        self.write_site_apps()
+        write_ini(self.runtime_ini, "156.0.1")
+        write_ini(self.firefox_ini, "157.0")
+
+        result = self.run_command("auto")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.signings()), len(SITES))
 
     def test_unknown_subcommand_prints_usage(self) -> None:
         result = self.run_command("bogus")
