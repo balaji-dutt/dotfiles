@@ -32,8 +32,10 @@ heuristic.
 iTerm2 rewrites its plist from memory when it quits, so `defaults write`
 against a running iTerm2 is silently reverted. Make these changes in the GUI.
 
-Apply to the **Default** and **Dev Container Terminal** profiles. Leave the SSH
-profiles alone — no MCP servers run there.
+Apply to the **Default** and **Dev Container Terminal** profiles. Leave the
+server SSH profiles alone — no MCP servers run there. The profile for SSH
+sessions to other workstations hosts remote agents and takes the same two
+settings; see the [peer profile guide](iterm-peer-profile.md).
 
 1. **Settings → Profiles → General → Title:** choose **Session Name**.
 2. **Settings → Profiles → General:** tick **Applications in terminal may
