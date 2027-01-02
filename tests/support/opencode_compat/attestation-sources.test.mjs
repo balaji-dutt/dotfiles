@@ -638,52 +638,90 @@ test('unrelated placeholder config bytes are still rechecked for changes', async
 
 test('deadline-separated waves retain slots for unresolved I/O until actual settlement', async t => {
   const f = await fixture(t);
-  const held = [];
+  const held = [], observations = [], admissions = [];
   let active = 0, maximum = 0;
+  let settled = 0, notifyDrain = () => {};
   const unhandled = [];
   const listener = error => unhandled.push(error);
-  process.on('unhandledRejection', listener);
-  t.after(() => process.off('unhandledRejection', listener));
+  const bounded = async promise => {
+    let timer;
+    try {
+      return await Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('source wave barrier timed out')), 5000);
+      })]);
+    } finally { clearTimeout(timer); }
+  };
   const io = { ...fs, realpath() {
     active++;
     maximum = Math.max(maximum, active);
-    return new Promise((resolve, reject) => held.push({
-      resolve: () => { active--; resolve(f.global); },
-      reject: () => { active--; reject(new Error('synthetic late I/O failure')); },
-    }));
+    return new Promise((resolve, reject) => {
+      let released = false;
+      held.push({
+        resolve: () => { if (!released) { released = true; active--; resolve(f.global); } },
+        reject: () => { if (!released) { released = true; active--; reject(new Error('synthetic late I/O failure')); } },
+      });
+      for (const admission of admissions) if (held.length >= admission.total) admission.resolve();
+    });
   } };
   const resolver = f.resolver({ io });
-  const wave = async count => {
-    const start = Date.now();
-    const results = await Promise.all(Array.from({ length: count }, () => resolver.resolve('reviewer', { deadline: Date.now() + 40 })));
-    assert.ok(Date.now() - start < 1000);
+  const wave = async (count, total) => {
+    const admitted = new Promise(resolve => {
+      if (held.length >= total) resolve();
+      else admissions.push({ total, resolve });
+    });
+    const batch = Array.from({ length: count }, () => resolver.observe('reviewer'));
+    observations.push(...batch);
+    for (const observation of batch) void observation.settled.then(() => { settled++; notifyDrain(); });
+    await bounded(admitted);
+    assert.equal(held.length, total);
+    const results = await bounded(Promise.all(batch.map(observation => observation.result)));
     assert.ok(results.every(result => Object.keys(result).length === 0));
   };
-  await wave(48);
-  assert.equal(held.length, 48);
-  await wave(48);
-  assert.equal(held.length, 96);
-  await wave(48);
-  assert.equal(held.length, 128);
-  await wave(48);
-  assert.equal(held.length, 128);
-  assert.equal(active, 128);
-  for (const [index, entry] of held.slice(0, 16).entries()) {
-    if (index % 2) entry.reject();
-    else entry.resolve();
+  process.on('unhandledRejection', listener);
+  try {
+    await wave(48, 48);
+    assert.equal(held.length, 48);
+    assert.equal(active, 48);
+    assert.equal(settled, 0);
+    await wave(48, 96);
+    assert.equal(held.length, 96);
+    assert.equal(active, 96);
+    assert.equal(settled, 0);
+    await wave(48, 128);
+    assert.equal(held.length, 128);
+    await wave(48, 128);
+    assert.equal(held.length, 128);
+    assert.equal(active, 128);
+    const drainedTotal = settled + 16;
+    const drained = new Promise(resolve => {
+      notifyDrain = () => { if (settled >= drainedTotal) resolve(); };
+    });
+    for (const [index, entry] of held.slice(0, 16).entries()) {
+      if (index % 2) entry.reject();
+      else entry.resolve();
+    }
+    await bounded(drained);
+    assert.equal(active, 112);
+    await wave(48, 144);
+    assert.equal(held.length, 144);
+    assert.equal(active, 128);
+    assert.equal(maximum, 128);
+    resolver.dispose();
+    assert.deepEqual(await bounded(resolver.resolve('reviewer')), {});
+    for (const entry of held.slice(16)) entry.reject();
+    await bounded(Promise.all(observations.map(observation => observation.settled)));
+    assert.equal(active, 0);
+    assert.equal(held.length, 144);
+  } finally {
+    resolver.dispose();
+    for (const entry of held) entry.reject();
+    try {
+      await bounded(Promise.all(observations.map(observation => observation.settled)));
+      await bounded(new Promise(resolve => setImmediate(resolve)));
+      assert.equal(active, 0);
+      assert.deepEqual(unhandled, []);
+    } finally { process.off('unhandledRejection', listener); }
   }
-  await new Promise(resolve => setImmediate(resolve));
-  await wave(48);
-  assert.equal(held.length, 144);
-  assert.equal(active, 128);
-  assert.equal(maximum, 128);
-  resolver.dispose();
-  assert.deepEqual(await resolver.resolve('reviewer'), {});
-  for (const entry of held.slice(16)) entry.reject();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(active, 0);
-  assert.equal(held.length, 144);
-  assert.deepEqual(unhandled, []);
 });
 
 test('capacity includes late owned handle cleanup after caller timeout', async t => {

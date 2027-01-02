@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import time
 import unittest
 from pathlib import Path
 
@@ -15,6 +16,8 @@ REFUSAL = (
     "codebase-memory-mcp: CBM CLI could not start because an active "
     "pre-coordination or unverified CBM daemon is running."
 )
+LOADER_ERROR = "libc.so.6: version `GLIBC_2.43' not found"
+VERSION_LIMIT = "version_timeout_seconds=10\n"
 
 
 def supported_script() -> str:
@@ -67,11 +70,19 @@ class CbmAutoIndexHookTests(unittest.TestCase):
             f"{body}"
         )
 
+    def failing_cbm(self, message: str, *, version: str = "exit 0") -> str:
+        return (
+            "#!/bin/sh\n"
+            f'if [ "$1" = "--version" ]; then {version}; fi\n'
+            f'printf \'%s\\n\' "{message}" >&2\n'
+            "exit 1\n"
+        )
+
     def test_skips_without_failing_when_cbm_sessions_are_active(self) -> None:
         with isolated_environment() as fixture:
             script = self.prepare(
                 fixture,
-                cbm_body=f"#!/bin/sh\nprintf '%s\\n' '{REFUSAL}' >&2\nexit 1\n",
+                cbm_body=self.failing_cbm(REFUSAL),
                 sessions_active=True,
             )
             result = self.run_script(fixture, script)
@@ -85,7 +96,7 @@ class CbmAutoIndexHookTests(unittest.TestCase):
         with isolated_environment() as fixture:
             script = self.prepare(
                 fixture,
-                cbm_body="#!/bin/sh\nprintf '%s\\n' 'config db is corrupt' >&2\nexit 1\n",
+                cbm_body=self.failing_cbm("config db is corrupt"),
                 sessions_active=False,
             )
             result = self.run_script(fixture, script)
@@ -95,6 +106,48 @@ class CbmAutoIndexHookTests(unittest.TestCase):
         self.assertIn("config get auto_index", result.stderr)
         self.assertIn("config db is corrupt", result.stderr)
         self.assertNotIn("WARNING:", result.stderr)
+
+    def test_binary_that_cannot_start_is_broken_with_or_without_sessions(self) -> None:
+        bodies = {
+            "loader": (f'#!/bin/sh\necho "{LOADER_ERROR.replace("`", chr(92) + "`")}" >&2\nexit 1\n', LOADER_ERROR),
+            "silent": ("#!/bin/sh\nexit 3\n", "--version exited 3"),
+            "interpreter": ("#!/nonexistent/interpreter\n", "--version exited 12"),
+        }
+        for name, (body, expected) in bodies.items():
+            for active in (True, False):
+                with self.subTest(body=name, sessions_active=active), isolated_environment() as fixture:
+                    script = self.prepare(fixture, cbm_body=body, sessions_active=active)
+                    result = self.run_script(fixture, script)
+
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("ERROR:", result.stderr)
+                    self.assertIn("is broken", result.stderr)
+                    self.assertIn(str(fixture.root / "cbm-install/codebase-memory-mcp"), result.stderr)
+                    self.assertIn(expected, result.stderr)
+                    self.assertNotIn("WARNING:", result.stderr)
+                    self.assertNotIn("session", result.stderr.lower())
+
+    def test_version_timeout_does_not_mark_the_binary_as_broken(self) -> None:
+        for active in (True, False):
+            with self.subTest(sessions_active=active), isolated_environment() as fixture:
+                script = self.prepare(
+                    fixture,
+                    cbm_body=self.failing_cbm(REFUSAL, version="exec sleep 30"),
+                    sessions_active=active,
+                )
+                source = script.read_text(encoding="utf-8")
+                self.assertEqual(source.count(VERSION_LIMIT), 1)
+                script.write_text(
+                    source.replace(VERSION_LIMIT, "version_timeout_seconds=1\n"), encoding="utf-8"
+                )
+                started = time.monotonic()
+                result = self.run_script(fixture, script)
+
+                self.assertLess(time.monotonic() - started, 20)
+                self.assertEqual(result.returncode, 0 if active else 1, result.stderr)
+                self.assertIn("WARNING:" if active else "ERROR:", result.stderr)
+                self.assertIn(REFUSAL, result.stderr)
+                self.assertNotIn("is broken", result.stderr)
 
     def test_already_enabled_cache_is_left_untouched(self) -> None:
         with isolated_environment() as fixture:
@@ -162,7 +215,7 @@ class CbmAutoIndexHookTests(unittest.TestCase):
         with isolated_environment() as fixture:
             script = self.prepare(
                 fixture,
-                cbm_body=f"#!/bin/sh\nprintf '%s\\n' '{REFUSAL}' >&2\nexit 1\n",
+                cbm_body=self.failing_cbm(REFUSAL),
                 sessions_active=True,
             )
             self.run_script(fixture, script)

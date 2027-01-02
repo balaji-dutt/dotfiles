@@ -6,14 +6,19 @@ FIREFOX_APP="${FFPWA_REFRESH_FIREFOX_DIR:-/Applications/Firefox.app}"
 RUNTIME_BINARY="$USERDATA/runtime/Firefox.app/Contents/MacOS/firefox"
 RUNTIME_INI="$USERDATA/runtime/Firefox.app/Contents/Resources/application.ini"
 FIREFOX_INI="$FIREFOX_APP/Contents/Resources/application.ini"
+APPLICATIONS_DIR="$HOME/Applications"
 ULID_PATTERN='[0-9A-HJKMNP-TV-Z]{26}'
+SITE_BUNDLE_ID_PATTERN="^si\\.filips\\.firefoxpwa\\.site\\.$ULID_PATTERN\$"
 
 usage() {
     cat <<'EOF'
-usage: ffpwa-refresh [sites|runtime|auto]
+usage: ffpwa-refresh [sites|sign|runtime|auto]
 
   sites    Update every FirefoxPWA web app (default). Rebuilds the app bundles,
-           names, and icons, the same as "Update web apps" in the extension.
+           names, and icons, the same as "Update web apps" in the extension,
+           then signs the app launchers.
+  sign     Sign each web app launcher with its own bundle ID, so macOS applies
+           its Local Network permission. Refuses while web apps run.
   runtime  Reinstall and patch the FirefoxPWA runtime from Mozilla's latest
            Firefox, then update every web app. Refuses while web apps run.
   auto     Run "runtime" only when the runtime is older than the installed
@@ -78,8 +83,58 @@ runtime_running() {
     esac
 }
 
+launcher_signed_as() {
+    local details
+    codesign --verify "$1" >/dev/null 2>&1 || return 1
+    details=$(codesign -dv "$1" 2>&1) || return 1
+    [[ $'\n'"$details"$'\n' == *$'\n'"Identifier=$2"$'\n'* ]]
+}
+
+sign_launchers() {
+    local app name bundle_id output joined
+    local found=0 signed=0
+    local -a failed=()
+
+    for app in "$APPLICATIONS_DIR"/*.app; do
+        [[ -f "$app/Contents/Info.plist" ]] || continue
+        bundle_id=$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist" 2>/dev/null) || continue
+        [[ "$bundle_id" =~ $SITE_BUNDLE_ID_PATTERN ]] || continue
+        found=$((found + 1))
+        launcher_signed_as "$app" "$bundle_id" && continue
+
+        name=${app##*/}
+        name=${name%.app}
+        if output=$(codesign --force --sign - --identifier "$bundle_id" "$app" 2>&1) \
+            && launcher_signed_as "$app" "$bundle_id"; then
+            signed=$((signed + 1))
+        else
+            warn "Signing $name failed: $output"
+            failed+=("$name")
+        fi
+    done
+
+    info "Signed $signed of $found web app launchers; $((found - signed - ${#failed[@]})) already signed"
+    if (( ${#failed[@]} > 0 )); then
+        joined=$(printf '%s, ' "${failed[@]}")
+        error "Failed to sign: ${joined%, }"
+        return 1
+    fi
+}
+
+cmd_sign() {
+    local rc=0
+    runtime_running || rc=$?
+    if (( rc == 0 )); then
+        error 'FirefoxPWA web apps are running; quit them and run ffpwa-refresh sign again'
+        return 2
+    elif (( rc == 2 )); then
+        return 1
+    fi
+    sign_launchers
+}
+
 cmd_sites() {
-    local listing line label rc
+    local listing line label rc result=0
     local -a ids=() names=() failed=()
     local index updated=0
 
@@ -120,8 +175,10 @@ cmd_sites() {
         local joined
         joined=$(printf '%s, ' "${failed[@]}")
         error "Failed to update: ${joined%, }"
-        return 1
+        result=1
     fi
+    sign_launchers || result=1
+    return "$result"
 }
 
 cmd_runtime() {
@@ -187,6 +244,7 @@ cmd_auto() {
 main() {
     case "${1:-sites}" in
         sites) cmd_sites ;;
+        sign) cmd_sign ;;
         runtime) cmd_runtime ;;
         auto) cmd_auto ;;
         -h | --help | help) usage ;;

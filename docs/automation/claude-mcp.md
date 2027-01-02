@@ -140,7 +140,15 @@ with the MCP server attached is enough — so those hooks warn and exit 0 in tha
 case instead of failing the apply. The Windows hook classifies its own
 150-second timeout the same way, because a session holding the gate is also what
 makes CBM spend that long. Close the sessions and apply again to get the setting
-verified. The homelab devcontainer performs its own unconditional
+verified.
+
+Before blaming a session, the hooks run `--version` on the same binary with a
+10-second limit. CBM answers that without the admission gate, so a non-zero exit
+or a failed launch means the binary cannot start. The hooks then report it as
+broken, with its path and error text, and fail the apply even while sessions
+run. A probe that times out proves nothing, and the session rule applies.
+
+The homelab devcontainer performs its own unconditional
 get/set/get verification in `postCreate.sh`, using its persistent
 `CBM_CACHE_DIR`. These paths configure the standard binary directly; they never
 run the upstream installer or export `.codebase-memory` into a repository.
@@ -176,7 +184,9 @@ it runs as you during an apply, not as an agent tool call. Windows drive/share
 roots and incompletely qualified paths are retained, and `--keep` matching is
 case-insensitive there. Missing Python or CBM skips pruning. A CLI error or
 180-second timeout warns and skips when another CBM process is running;
-without one, it fails the apply.
+without one, it fails the apply. After such a failure the helper runs the same
+`--version` check before looking for other processes, so a binary that cannot
+start always fails the apply.
 
 `dot_claude/settings-base.json` allows the nine read-only cbm tools outright and
 denies `mcp__cbm__delete_project`. `index_repository`, `query_graph`,

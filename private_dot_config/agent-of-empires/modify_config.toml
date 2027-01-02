@@ -17,7 +17,7 @@
      A key belongs in this overlay only if:
        1. its value differs from aoe's schema default, or
        2. we want to pin it back to the default against a user value that aoe
-          has persisted (see default_attach_mode below), or
+          has persisted, or
        3. it is deliberate insurance against a default flip (telemetry).
 
      Check a key's schema default with:  aoe settings explain <section>.<field>
@@ -46,7 +46,7 @@
 {{-   end -}}
 {{- end -}}
 {{- $retired := dict
-      "session" (list "new_session_attach_mode" "smart_rename_timing" "session_id_poller_max_threads")
+      "session" (list "new_session_attach_mode" "smart_rename_timing" "session_id_poller_max_threads" "default_attach_mode" "new_session_mode" "click_action" "live_send_on_view_switch")
       "updates" (list "check_interval_hours" "notify_in_cli" "web_poll_interval_minutes")
       "acp" (list "replay_bytes" "max_concurrent_resumes" "force_end_turn_threshold_secs" "silent_orphan_fast_grace_secs" "rate_limit_auto_resume_grace_secs" "queue_drain_mode")
       "status_hooks" (list "debounce_ms")
@@ -68,11 +68,12 @@
 auto_stop_idle_secs = 0
 max_concurrent_workers = 5
 
+[keybinds]
+activate = ["Tab"]
+activate-alt = ["Enter"]
+
 [session]
 confirm_before_quit = false
-# Pinned. Equals the schema default, but aoe 1.12.1 persisted "live_send" as a
-# user value, which made Enter open live mode instead of a full tmux attach.
-default_attach_mode = "tmux"
 default_tool = "opencode"
 delete_to_trash = false
 host_tab_title = true

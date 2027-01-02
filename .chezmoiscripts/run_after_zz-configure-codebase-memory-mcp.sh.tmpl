@@ -56,9 +56,42 @@ cbm_bin="$(resolve_cbm)" || {
 }
 
 err_file="$(mktemp)"
-trap 'command rm -f -- "$err_file"' EXIT
+version_file="$(mktemp)"
+trap 'command rm -f -- "$err_file" "$version_file"' EXIT
 
 cbm_stdout=""
+version_timeout_seconds=10
+
+# --version answers without the daemon admission gate, so only a binary that
+# cannot start fails it. A timeout is inconclusive.
+fail_if_broken() {
+  local rc=0
+  local ticks=$((version_timeout_seconds * 10))
+  local probe_pid=""
+  local detail=""
+
+  "$cbm_bin" --version >"$version_file" 2>&1 </dev/null &
+  probe_pid=$!
+  while kill -0 "$probe_pid" 2>/dev/null; do
+    if [[ "$ticks" -le 0 ]]; then
+      kill -KILL "$probe_pid" 2>/dev/null || true
+      wait "$probe_pid" 2>/dev/null || true
+      return 0
+    fi
+    ticks=$((ticks - 1))
+    sleep 0.1
+  done
+
+  wait "$probe_pid" 2>/dev/null || rc=$?
+  if [[ "$rc" -eq 0 ]]; then
+    return 0
+  fi
+
+  detail="$(cat "$version_file")"
+  printf 'ERROR: codebase-memory-mcp binary %s is broken: --version exited %d: %s\n' \
+    "$cbm_bin" "$rc" "${detail:-no output}" >&2
+  exit 1
+}
 
 # The CBM CLI refuses to start while any other CBM process holds the daemon
 # admission gate, so a failure is only conclusive once none are running. The
@@ -70,6 +103,8 @@ cbm_or_skip() {
   if [[ "$rc" -eq 0 ]]; then
     return 0
   fi
+
+  fail_if_broken
 
   if pgrep codebase-memory >/dev/null 2>&1; then
     printf 'WARNING: codebase-memory-mcp CLI would not start while CBM sessions are active; auto_index was not verified this run. CBM reported: %s\n' \
