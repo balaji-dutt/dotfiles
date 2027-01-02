@@ -770,27 +770,44 @@ install_aoe() {
 }
 install_aoe || echo "!! aoe install failed; continuing"
 
-# git-mkver: install latest release from GitHub
+# git-mkver: install pinned/latest release from GitHub
 # - amd64: native Linux binary
 # - arm64: universal zip (JVM launcher + jars), requires java runtime
+# Set GIT_MKVER_VERSION as a container variable to a version like "1.3.0" or "latest".
+# 2.0.0 is unsuitable: its Linux binary references glibc 2.39 and it ships no arm64 Linux asset.
+git_mkver_cli_version() {
+  # --help exits 1 even when it succeeds
+  { git-mkver --help 2>/dev/null || true; } | sed -n 's/^git-mkver - v//p'
+}
+
 install_git_mkver_gh() {
-  echo "==> Resolving latest git-mkver version from GitHub..."
-  if ! need_cmd jq; then
-    echo "!! jq not available; cannot resolve latest git-mkver. Install jq."
-    return 1
+  local want_version="${GIT_MKVER_VERSION:-1.3.0}"
+
+  # Resolve "latest" using GitHub API (requires jq)
+  if [ "$want_version" = "latest" ]; then
+    if ! need_cmd jq; then
+      echo "!! jq not available; cannot resolve latest git-mkver. Install jq or set GIT_MKVER_VERSION."
+      return 1
+    fi
+    echo "==> Resolving latest git-mkver version from GitHub..."
+    local tag
+    tag="$(curl -fsSL https://api.github.com/repos/idc101/git-mkver/releases/latest | jq -r '.tag_name' | sed 's/^v//')"
+    [ -n "$tag" ] && [ "$tag" != "null" ] || { echo "!! Unable to resolve latest git-mkver version."; return 1; }
+    want_version="$tag"
   fi
 
-  local tag
-  tag="$(curl -fsSL https://api.github.com/repos/idc101/git-mkver/releases/latest | jq -r '.tag_name' | sed 's/^v//')"
-  [ -n "$tag" ] && [ "$tag" != "null" ] || { echo "!! Unable to resolve latest git-mkver version."; return 1; }
-
-  # If already installed and executable, skip
-  if need_cmd git-mkver && git-mkver -help >/dev/null 2>&1; then
-    echo "==> git-mkver already installed and runnable; skipping."
-    if ! need_cmd mkver; then
-      as_root "ln -sfn /usr/local/bin/git-mkver /usr/local/bin/mkver"
+  # If already installed and version matches, skip
+  if need_cmd git-mkver; then
+    local curr
+    curr="$(git_mkver_cli_version)"
+    if [ "$curr" = "$want_version" ]; then
+      echo "==> git-mkver $curr already installed; skipping."
+      if ! need_cmd mkver; then
+        as_root "ln -sfn /usr/local/bin/git-mkver /usr/local/bin/mkver"
+      fi
+      return 0
     fi
-    return 0
+    echo "==> git-mkver ${curr:-of unknown version} found; replacing with $want_version"
   fi
 
   local arch tmpd asset url
@@ -799,17 +816,17 @@ install_git_mkver_gh() {
 
   case "$arch" in
     x86_64|amd64)
-      asset="git-mkver-linux-x86_64-${tag}.tar.gz"
-      url="https://github.com/idc101/git-mkver/releases/download/v${tag}/${asset}"
-      echo "==> Installing git-mkver ${tag} (linux-x86_64 native)"
+      asset="git-mkver-linux-x86_64-${want_version}.tar.gz"
+      url="https://github.com/idc101/git-mkver/releases/download/v${want_version}/${asset}"
+      echo "==> Installing git-mkver ${want_version} (linux-x86_64 native)"
       curl -fsSL "$url" -o "${tmpd}/mkver.tgz"
       as_root "tar -xzf '${tmpd}/mkver.tgz' -C /usr/local/bin git-mkver"
       as_root "chmod 0755 /usr/local/bin/git-mkver"
       ;;
     aarch64|arm64)
-      asset="git-mkver-${tag}.zip"
-      url="https://github.com/idc101/git-mkver/releases/download/v${tag}/${asset}"
-      echo "==> Installing git-mkver ${tag} (universal zip for ${arch})"
+      asset="git-mkver-${want_version}.zip"
+      url="https://github.com/idc101/git-mkver/releases/download/v${want_version}/${asset}"
+      echo "==> Installing git-mkver ${want_version} (universal zip for ${arch})"
 
       if need_cmd apt-get; then
         pkgs=()
@@ -828,7 +845,7 @@ install_git_mkver_gh() {
       unzip -q "${tmpd}/mkver.zip" -d "${tmpd}"
 
       local extracted_dir
-      extracted_dir="${tmpd}/git-mkver-${tag}"
+      extracted_dir="${tmpd}/git-mkver-${want_version}"
       [ -x "${extracted_dir}/bin/git-mkver" ] || { echo "!! git-mkver launcher not found in archive."; rm -rf "$tmpd"; return 1; }
 
       as_root "rm -rf /usr/local/lib/git-mkver && mkdir -p /usr/local/lib && cp -R '${extracted_dir}' /usr/local/lib/git-mkver"
@@ -847,15 +864,21 @@ install_git_mkver_gh() {
   rm -rf "$tmpd"
 
   # Verify
-  if ! need_cmd git-mkver || ! git-mkver -help >/dev/null 2>&1; then
-    echo "!! git-mkver not runnable after install."
+  if ! need_cmd git-mkver; then
+    echo "!! git-mkver not found after install."
+    return 1
+  fi
+  local installed
+  installed="$(git_mkver_cli_version)"
+  if [ "$installed" != "$want_version" ]; then
+    echo "!! git-mkver version mismatch after install (wanted: ${want_version}, got: ${installed:-unknown})."
     return 1
   fi
   if ! need_cmd mkver; then
     echo "!! mkver symlink not found after install."
     return 1
   fi
-  echo "==> git-mkver installed"
+  echo "==> git-mkver installed: ${installed}"
 }
 install_git_mkver_gh || echo "!! git-mkver install failed; continuing"
 

@@ -43,6 +43,7 @@ UNSLOP_SKILLS = (
 CONTAINER_DOTFILES = REPO_ROOT / "private_Documents/development/container-dotfiles/dotfiles"
 MANAGED_COMPAT_FILES = COMPAT_FILES + ATTESTATION_SUPPORT
 NPM_PACKAGES = RUNTIME_DIR.parent / "configs/npm_packages.txt"
+CONTAINER_INSTALLER = CONTAINER_DOTFILES / "install.sh.tmpl"
 
 
 def synthetic_agent_key(comment: str = "bitbucket-avggeek-2019", seed: int = 1) -> str:
@@ -1743,6 +1744,87 @@ install_promptfoo_runtime "$2" "$3"
         self.assertIn(mount, devcontainer)
         self.assertTrue((PROMPTFOO_SOURCE / "package.json").is_file())
         self.assertTrue((PROMPTFOO_SOURCE / "package-lock.json").is_file())
+
+    def write_git_mkver(self, version: str) -> None:
+        write_executable(
+            self.fixture.fake_bin / "git-mkver",
+            f"#!/bin/sh\nprintf 'git-mkver - v%s\\n' '{version}'\nexit 1\n",
+        )
+
+    def run_git_mkver_installer(
+        self, *, unpacks: str | None, version: str | None = None
+    ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        source = CONTAINER_INSTALLER.read_text(encoding="utf-8")
+        start = source.index("git_mkver_cli_version() {")
+        functions = source[start : source.index("install_git_mkver_gh || echo", start)]
+        log = self.fixture.root / "installer.log"
+        log.write_text("", encoding="utf-8")
+        write_executable(self.fixture.fake_bin / "mkver", "#!/bin/sh\nexit 1\n")
+        env = dict(self.env)
+        env.pop("GIT_MKVER_VERSION", None)
+        if version is not None:
+            env["GIT_MKVER_VERSION"] = version
+        env["INSTALLER_LOG"] = str(log)
+        env["FAKE_GIT_MKVER"] = str(self.fixture.fake_bin / "git-mkver")
+        env["UNPACKS"] = unpacks or ""
+        result = self.run_bash(
+            """set -euo pipefail
+need_cmd() { command -v "$1" >/dev/null 2>&1; }
+uname() { echo x86_64; }
+curl() {
+  printf 'curl %s\\n' "$*" >>"$INSTALLER_LOG"
+  case "$*" in *api.github.com*) echo '{"tag_name":"v9.9.9"}'; return ;; esac
+  [ -n "$UNPACKS" ]
+}
+jq() { cat >/dev/null; echo v9.9.9; }
+as_root() {
+  printf 'root %s\\n' "$*" >>"$INSTALLER_LOG"
+  case "$*" in
+    "tar "*)
+      [ -n "$UNPACKS" ] || return 1
+      printf '#!/bin/sh\\necho "git-mkver - v%s"\\nexit 1\\n' "$UNPACKS" >"$FAKE_GIT_MKVER"
+      chmod 0755 "$FAKE_GIT_MKVER" ;;
+  esac
+}
+""" + functions + "\ninstall_git_mkver_gh || exit 1\n",
+            env=env,
+        )
+        return result, log.read_text(encoding="utf-8").splitlines()
+
+    def test_git_mkver_installer_replaces_other_versions_with_the_pin(self) -> None:
+        self.write_git_mkver("2.0.0")
+        result, calls = self.run_git_mkver_installer(unpacks="1.3.0")
+        self.assert_success(result)
+        downloads = [call for call in calls if call.startswith("curl ")]
+        self.assertEqual(len(downloads), 1, calls)
+        self.assertIn("/releases/download/v1.3.0/git-mkver-linux-x86_64-1.3.0.tar.gz", downloads[0])
+        self.assertIn("git-mkver installed: 1.3.0", result.stdout)
+
+    def test_git_mkver_installer_skips_the_pinned_version(self) -> None:
+        self.write_git_mkver("1.3.0")
+        result, calls = self.run_git_mkver_installer(unpacks="1.3.0")
+        self.assert_success(result)
+        self.assertEqual(calls, [])
+        self.assertIn("1.3.0 already installed; skipping", result.stdout)
+
+    def test_git_mkver_installer_resolves_latest_only_when_requested(self) -> None:
+        self.write_git_mkver("1.3.0")
+        result, calls = self.run_git_mkver_installer(unpacks="9.9.9", version="latest")
+        self.assert_success(result)
+        self.assertIn("api.github.com", calls[0])
+        self.assertIn("/v9.9.9/git-mkver-linux-x86_64-9.9.9.tar.gz", calls[1])
+
+    def test_git_mkver_installer_reports_a_version_mismatch(self) -> None:
+        self.write_git_mkver("2.0.0")
+        result, _ = self.run_git_mkver_installer(unpacks="2.0.0")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("wanted: 1.3.0, got: 2.0.0", result.stdout)
+
+    def test_git_mkver_installer_reports_a_failed_download(self) -> None:
+        self.write_git_mkver("2.0.0")
+        result, _ = self.run_git_mkver_installer(unpacks=None)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("wanted: 1.3.0, got: 2.0.0", result.stdout)
 
     def test_devcontainer_config_disables_user_env_probe(self) -> None:
         devcontainer = DEVCONTAINER_CONFIG.read_text(encoding="utf-8")

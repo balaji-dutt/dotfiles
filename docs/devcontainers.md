@@ -156,6 +156,12 @@ HashiCorp Releases, and verifies it against the upstream SHA256SUMS file before
 installation. This supports WSL2 Docker Desktop and macOS OrbStack
 devcontainers without a local Go toolchain or nested Docker.
 
+`install.sh.tmpl` defaults git-mkver to 1.3.0 for every container that uses it.
+Set `GIT_MKVER_VERSION` to another version or `latest` to override it. Renovate
+does not track this pin. Move to 2.x only when a release provides a Linux binary
+that runs without loader warnings on the container's glibc (2.36 on Debian 12)
+and an arm64 Linux asset.
+
 ## Platform Behavior
 
 Based on the canonical `isDevcontainerHost` predicate and `.chezmoiignore`
