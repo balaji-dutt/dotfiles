@@ -495,6 +495,7 @@ class OpenCodeV2PreparationTests(unittest.TestCase):
 
     def test_coexisting_packet_does_not_hide_missing_or_stale_historical_files(self):
         (self.root / CHECKER.AREA / "macos-2.4.5").mkdir()
+        (self.root / CHECKER.AREA / "macos-deployment").mkdir()
         target = next(iter(self.fixture.payload))
         original = (self.root / target).read_bytes()
         (self.root / target).unlink()
@@ -512,7 +513,7 @@ class OpenCodeV2PreparationTests(unittest.TestCase):
                 (self.root / name).unlink()
 
     def test_unknown_area_siblings_are_rejected_even_when_empty(self):
-        for name in ("macos-2.4.6", "Macos-2.4.5", "unexpected"):
+        for name in ("macos-2.4.6", "Macos-2.4.5", "Macos-deployment", "macos-deployment-next", "unexpected"):
             with self.subTest(name=name):
                 target = self.root / CHECKER.AREA / name
                 target.mkdir()
@@ -551,7 +552,8 @@ class OpenCodeV2PreparationTests(unittest.TestCase):
 
     def test_coexisting_packets_remain_forbidden_loading_targets(self):
         (self.root / CHECKER.AREA / "macos-2.4.5").mkdir()
-        for packet in ("prepared", "macos-2.4.5"):
+        (self.root / CHECKER.AREA / "macos-deployment").mkdir()
+        for packet in ("prepared", "macos-2.4.5", "macos-deployment"):
             reference = f"../{CHECKER.AREA}/{packet}"
             cases = ({"instructions": [f"{CHECKER.AREA}/{packet}/**"]},
                      {"skills": {"paths": [reference]}},
@@ -562,6 +564,110 @@ class OpenCodeV2PreparationTests(unittest.TestCase):
                     write(self.root, ".opencode/opencode.jsonc", json_bytes(configuration))
                     with self.assertRaisesRegex(CHECKER.CheckFailure, "inactive preparation"):
                         self.fixture.check()
+
+    def test_deployment_sibling_is_separate_nonsymlink_directory_without_traversal(self):
+        packet = self.root / CHECKER.MAC_DEPLOYMENT
+        packet.write_bytes(b"not a directory\n")
+        with self.assertRaisesRegex(CHECKER.CheckFailure, "not a directory"):
+            self.fixture.check()
+        packet.unlink()
+        outside = self.root / "independent"
+        outside.mkdir()
+        for destination in (outside, outside / "missing", packet):
+            with self.subTest(destination=destination):
+                packet.symlink_to(destination)
+                with self.assertRaisesRegex(CHECKER.CheckFailure, "symlink"):
+                    self.fixture.check()
+                packet.unlink()
+        write(self.root, f"{CHECKER.MAC_DEPLOYMENT}/opaque.source", b"\xffindependent\n")
+        (packet / "untraversed").symlink_to(outside)
+        original_iterdir = Path.iterdir
+
+        def bounded_iterdir(directory):
+            self.assertNotEqual(directory, packet)
+            self.assertNotEqual(directory, outside)
+            return original_iterdir(directory)
+
+        before = tree_snapshot(self.root)
+        index_before = (self.root / ".git/index").read_bytes()
+        with mock.patch.object(Path, "iterdir", bounded_iterdir):
+            result = self.fixture.check()
+            self.assertEqual(CHECKER.historical_preparation_files(self.root),
+                             CHECKER.inactive_files(self.fixture.context))
+        self.assertIs(result["operationalReady"], False)
+        self.assertEqual(tree_snapshot(self.root), before)
+        self.assertEqual((self.root / ".git/index").read_bytes(), index_before)
+
+    def test_only_exact_default_false_darwin_config_wrapper_is_inspected(self):
+        name = self.fixture.host
+        capture = f"{CHECKER.MAC_DEPLOYMENT}/v1/opencode.jsonc.source"
+        original = (self.root / name).read_bytes()
+        (self.root / name).unlink()
+        wrapper = (
+            '{{- if and (eq .chezmoi.os "darwin") (get . "opencode_macos_v2" | default false) -}}\n'
+            '{{- includeTemplate "configs/opencode-v2/macos-deployment/server.jsonc.tmpl.source" . -}}\n'
+            '{{- else -}}\n'
+            '{{- include "configs/opencode-v2/macos-deployment/v1/opencode.jsonc.source" -}}\n'
+            '{{- end -}}\n'
+        ).encode()
+        write(self.root, name + ".tmpl", wrapper)
+        write(self.root, capture, original)
+        self.assertEqual(CHECKER.current_v1_source(self.root, name), original)
+        self.assertEqual(self.fixture.check()["status"], "PASS")
+        for before, after in ((b'default false', b'default true'), (b'"darwin"', b'"linux"'),
+                              (b'includeTemplate', b'include'),
+                              (b'macos-deployment/server.jsonc.tmpl.source',
+                               b'macos-deployment/not-server.jsonc.tmpl.source'),
+                              (b'/v1/opencode.jsonc.source', b'/v1/../opencode.jsonc.source')):
+            with self.subTest(after=after):
+                write(self.root, name + ".tmpl", wrapper.replace(before, after))
+                with self.assertRaisesRegex(CHECKER.CheckFailure, "selection wrapper"):
+                    self.fixture.check()
+        write(self.root, name + ".tmpl", wrapper)
+        write(self.root, name, original)
+        with self.assertRaisesRegex(CHECKER.CheckFailure, "ambiguous raw and templated"):
+            self.fixture.check()
+        (self.root / name).unlink()
+        write(self.root, capture, json_bytes({"instructions": [f"{self.root}/{CHECKER.MAC_DEPLOYMENT}/**"]}))
+        with self.assertRaisesRegex(CHECKER.CheckFailure, "inactive preparation"):
+            self.fixture.check()
+        write(self.root, capture, original)
+        for relative in (name + ".tmpl", capture):
+            value = (self.root / relative).read_bytes()
+            (self.root / relative).unlink()
+            (self.root / relative).symlink_to(self.root / ".opencode/opencode.jsonc")
+            with self.assertRaisesRegex(CHECKER.CheckFailure, "symlink"):
+                self.fixture.check()
+            (self.root / relative).unlink()
+            write(self.root, relative, value)
+        for relative in (".opencode/opencode.jsonc", CHECKER.OPENCODE_ROOTS[1] + "/opencode.jsonc",
+                         CHECKER.OPENCODE_ROOTS[0] + "/profiles/synthetic/opencode.jsonc"):
+            with self.subTest(relative=relative):
+                write(self.root, relative + ".tmpl", wrapper)
+                with self.assertRaisesRegex(CHECKER.CheckFailure, "loader configuration template"):
+                    self.fixture.check()
+                (self.root / (relative + ".tmpl")).unlink()
+
+    def test_profile_wrapper_default_source_requires_exact_gate_and_paths(self):
+        name = "private_dot_config/opencode/opencode-profile.sh"
+        capture = f"{CHECKER.MAC_DEPLOYMENT}/v1/opencode-profile.sh.source"
+        wrapper = (
+            '{{- if and (eq .chezmoi.os "darwin") (get . "opencode_macos_v2" | default false) -}}\n'
+            '{{- include "configs/opencode-v2/macos-deployment/profile.sh.source" -}}\n'
+            '{{- else -}}\n'
+            '{{- include "configs/opencode-v2/macos-deployment/v1/opencode-profile.sh.source" -}}\n'
+            '{{- end -}}\n'
+        ).encode()
+        write(self.root, name + ".tmpl", wrapper)
+        write(self.root, capture, b"synthetic v1 profile\n")
+        self.assertEqual(CHECKER.current_v1_source(self.root, name), b"synthetic v1 profile\n")
+        for before, after in ((b'default false', b'default true'), (b'"darwin"', b'"linux"'),
+                              (b'/profile.sh.source', b'/other.sh.source'),
+                              (b'/v1/opencode-profile.sh.source', b'/v1/../opencode-profile.sh.source')):
+            with self.subTest(after=after):
+                write(self.root, name + ".tmpl", wrapper.replace(before, after))
+                with self.assertRaisesRegex(CHECKER.CheckFailure, "selection wrapper"):
+                    CHECKER.current_v1_source(self.root, name)
 
     def test_canonical_evidence_and_frozen_authority_cannot_be_replaced(self):
         for name in (CHECKER.INVENTORY, f"{CHECKER.EVIDENCE}/agents/agent-engineer.yaml", CHECKER.OWNER_MANIFEST):
@@ -1351,6 +1457,28 @@ class OpenCodeV2IsolationRenderTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
                 outputs.append({name.decode().replace("\\", "/") for name in result.stdout.split(b"\0") if name})
             return outputs[0], outputs[1]
+
+    def test_exact_current_wrappers_render_v1_by_default_and_only_select_on_macos(self):
+        for logical, selected in (("opencode.jsonc", "server.jsonc.tmpl.source"),
+                                  ("opencode-profile.sh", "profile.sh.source")):
+            template = f"private_dot_config/opencode/{logical}.tmpl"
+            expected = CHECKER.current_v1_source(REPO_ROOT, template.removesuffix(".tmpl"))
+            for platform in PLATFORMS:
+                for selector in (None, False, True):
+                    with self.subTest(logical=logical, platform=platform, selector=selector):
+                        def configure(data):
+                            if selector is not None:
+                                data["opencode_macos_v2"] = selector
+                        actual = render_template(template, platform, configure,
+                                                 environment=self.environment).encode()
+                        if platform == "macos" and selector is True:
+                            chosen = render_template(f"{CHECKER.MAC_DEPLOYMENT}/{selected}",
+                                                     platform, configure,
+                                                     environment=self.environment).encode()
+                            self.assertEqual(actual, chosen)
+                            self.assertNotEqual(actual, expected)
+                        else:
+                            self.assertEqual(actual, expected)
 
     def test_real_rendered_matrix_keeps_evidence_payload_and_container_mirror_unmanaged(self):
         for platform in PLATFORMS:

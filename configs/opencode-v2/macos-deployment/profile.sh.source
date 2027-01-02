@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+
+_opencode_apply_profile_dir() {
+  . "$HOME/.config/opencode/macos-v2/launch.sh" || return 1
+  _opencode_macos_v2_environment
+}
+
+opencode_profile() {
+  local action
+  action="${1:-show}"
+  case "$action" in
+    show) _opencode_apply_profile_dir ;;
+    defaults|chatgpt) _opencode_apply_profile_dir ;;
+    set)
+      shift
+      if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != defaults ] && [ "$1" != chatgpt ]; }; then
+        printf '%s\n' 'OpenCode macOS v2 supports only the default profile.' >&2
+        return 1
+      fi
+      _opencode_apply_profile_dir
+      ;;
+    *) printf '%s\n' 'OpenCode macOS v2 supports only the default profile.' >&2; return 1 ;;
+  esac
+}
+
+opencode() {
+  local binary
+  _opencode_apply_profile_dir || return 1
+  binary="$(_opencode_macos_v2_binary)" || return 1
+  [ -n "$binary" ] && [ -x "$binary" ] || { printf '%s\n' 'Selected OpenCode executable is unavailable.' >&2; return 1; }
+  command "$binary" "$@"
+}
+
+alias opencode-profile='opencode_profile'
+_opencode_apply_profile_dir

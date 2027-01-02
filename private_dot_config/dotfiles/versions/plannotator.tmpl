@@ -1,1 +1,5 @@
+{{- if and (eq .chezmoi.os "darwin") (get . "opencode_macos_v2" | default false) -}}
+{{ (include "configs/opencode-v2/macos-deployment/release.json" | fromJson).plannotatorCLI }}
+{{- else -}}
 {{ .plannotator_version }}
+{{- end }}

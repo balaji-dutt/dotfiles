@@ -1,0 +1,13 @@
+{
+  "version": "2.7.0",
+  "sourceCommit": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
+  "formula": "anomalyco/tap/opencode-v2",
+  "formulaName": "opencode-v2",
+  "recipeCommit": "b7c65077bd76d8fa0318d3cf05501864c39967a9",
+  "architecture": "arm64",
+  "publishedArchiveSHA256": "241b846a3008c6b5ca091f50d9cedcfcebd21b298d51e9b83c451bb2821a055c",
+  "archiveBytesVerified": false,
+  "refreezeAtOperatorPreflight": true,
+  "plannotatorPlugin": "0.29.20",
+  "plannotatorCLI": "0.29.20"
+}

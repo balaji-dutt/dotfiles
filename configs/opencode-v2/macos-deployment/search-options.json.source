@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "enabled": true,
+  "selections": [
+    {
+      "id": "openai",
+      "transport": "openai",
+      "model": "gpt-6-luna",
+      "sources": [{"type": "integration", "integrationID": "openai", "kind": "oauth", "methodID": "chatgpt-browser", "acknowledgeRefresh": true}]
+    },
+    {
+      "id": "anthropic-api",
+      "transport": "anthropic",
+      "model": "claude-haiku-4-5",
+      "sources": [{"type": "env", "name": "ANTHROPIC_API_KEY"}]
+    }
+  ]
+}

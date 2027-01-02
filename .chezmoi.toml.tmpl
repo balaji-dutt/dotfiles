@@ -159,6 +159,7 @@ command = "op.exe"
 {{- end }}
 
 [data]
+    opencode_macos_v2 = {{ get . "opencode_macos_v2" | default false | toToml }}
     email = {{ $email | toToml }}
     name = {{ $name | toToml }}
     CERTPATH = {{ $CERTPATH | toJson }}

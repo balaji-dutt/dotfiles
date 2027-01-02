@@ -1,0 +1,5 @@
+{{- if and (eq .chezmoi.os "darwin") (get . "opencode_macos_v2" | default false) -}}
+{{- includeTemplate "configs/opencode-v2/macos-deployment/server.jsonc.tmpl.source" . -}}
+{{- else -}}
+{{- include "configs/opencode-v2/macos-deployment/v1/opencode.jsonc.source" -}}
+{{- end -}}

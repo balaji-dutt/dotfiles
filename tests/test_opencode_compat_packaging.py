@@ -8,13 +8,16 @@ import unittest
 from pathlib import Path
 from urllib.parse import urlparse
 
-from tests.support.fixtures import isolated_environment
+from tests.support.fixtures import isolated_environment, load_script_module
 from tests.support.opencode_compat_assets import ATTESTATION_SUPPORT, FILES
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "private_dot_config/opencode"
 MIRROR = ROOT / "private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode"
+CURRENT_V1_SOURCE = load_script_module(
+    ROOT / "assets/check-opencode-v2-preparation.py", "_compat_current_v1_source",
+).current_v1_source
 ADAPTERS = ("agent-identity", "agent-attestation", "websearch-cited", "permission-capture")
 AUTH = "@ex-machina/opencode-anthropic-auth"
 AUTH_RANGE = ">=2.0.0-0 <3.0.0"
@@ -90,7 +93,7 @@ class OpenCodeCompatPackagingTests(unittest.TestCase):
         )
         for relative in active:
             with self.subTest(config=relative):
-                text = (ROOT / relative).read_text(encoding="utf-8")
+                text = CURRENT_V1_SOURCE(ROOT, relative).decode("utf-8")
                 self.assertNotIn("compat/auth-choice", text)
                 self.assertNotIn("compat/dcp-output", text)
                 self.assertNotIn("anthropic-tool-choice-compat", text)

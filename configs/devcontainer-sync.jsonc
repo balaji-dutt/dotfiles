@@ -64,8 +64,14 @@
           "opencode-quota/**"
         ],
         "exclude": [
+          "agent/**",
+          "skill/**",
+          "macos-v2/**",
           "opencode.jsonc",
+          "opencode.jsonc.tmpl",
           "opencode-profile.sh",
+          "opencode-profile.sh.tmpl",
+          "opencode-quota/settings.jsonc.tmpl",
           "opencode-sync-workspace-overrides.sh",
           "tui.json",
           "private_opencode.env.tmpl",

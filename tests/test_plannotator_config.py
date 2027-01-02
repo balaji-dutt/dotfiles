@@ -32,7 +32,33 @@ def matches_pattern(value, pattern):
     return fnmatch.fnmatchcase(value, pattern)
 
 
+def plannotator_fixture_env(home):
+    return {
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "PATH": os.defpath,
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_DATA_HOME": str(home / ".local/share"),
+        "XDG_STATE_HOME": str(home / ".local/state"),
+        "XDG_CACHE_HOME": str(home / ".cache"),
+    }
+
+
 class PlannotatorConfigTests(unittest.TestCase):
+    def test_fixture_environment_keeps_native_profile_inside_temporary_home(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            ambient = {"HOME": "/outside-fixture", "USERPROFILE": "/outside-fixture", "UNRELATED": "not inherited"}
+            with patch.dict("os.environ", ambient, clear=True):
+                environment = plannotator_fixture_env(home)
+            self.assertEqual(environment["HOME"], str(home))
+            self.assertEqual(environment["USERPROFILE"], str(home))
+            self.assertEqual(environment["PATH"], os.defpath)
+            self.assertEqual(set(environment), {"HOME", "USERPROFILE", "PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+                                                "XDG_STATE_HOME", "XDG_CACHE_HOME"})
+            for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+                self.assertTrue(Path(environment[name]).is_relative_to(home))
+
     def source_version(self):
         return re.search(r'^plannotator_version: "([0-9.]+)"', (ROOT / ".chezmoidata.yaml").read_text(encoding="utf-8"), re.MULTILINE).group(1)
 
@@ -111,6 +137,11 @@ class PlannotatorConfigTests(unittest.TestCase):
             ".chezmoidata.yaml", MODULE.MANIFEST, MODULE.CLAUDE, MODULE.CONTAINER_CLAUDE, MODULE.HOST,
             MODULE.PROJECT, MODULE.CONTAINER, "private_dot_config/dotfiles/versions/plannotator.tmpl",
             HOST_PLANNOTATOR_CONFIG, CONTAINER_DEVCONTAINER,
+            MODULE.INSTALLER, f"{MODULE.DEPLOYMENT}/release.json",
+            f"{MODULE.DEPLOYMENT}/v1/install-plannotator.sh.tmpl.source",
+            f"{MODULE.DEPLOYMENT}/server.jsonc.tmpl.source",
+            f"{MODULE.DEPLOYMENT}/plannotator.tmpl.source",
+            f"{MODULE.DEPLOYMENT}/launch.sh.source",
         ):
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -129,6 +160,82 @@ class PlannotatorConfigTests(unittest.TestCase):
             sentinel.write_text(changed, encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "must match"):
                 MODULE.source_check(root)
+
+    def test_native_pin_reports_separately_and_rejects_metadata_drift(self):
+        self.assertEqual(MODULE.source_check(macos_v2=True), "0.29.20")
+        for field in ("plannotatorCLI", "plannotatorPlugin"):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.copy_source_fixture(root)
+                target = root / MODULE.DEPLOYMENT / "release.json"
+                release = json.loads(target.read_bytes())
+                release[field] = "0.29.53"
+                target.write_text(json.dumps(release), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "selected macOS CLI and plugin"):
+                    MODULE.source_check(root)
+
+    def test_native_gate_and_v1_fallback_are_required(self):
+        for relative, before, after in (
+            (MODULE.VERSION_TARGET, MODULE.NATIVE_GATE, 'get . "opencode_macos_v2"'),
+            (MODULE.INSTALLER, MODULE.NATIVE_GATE, 'get . "opencode_macos_v2"'),
+            (MODULE.VERSION_TARGET, "{{ .plannotator_version }}", "0.29.20"),
+            (MODULE.INSTALLER, f'includeTemplate "{MODULE.DEPLOYMENT}/v1/install-plannotator.sh.tmpl.source" . ',
+             f'includeTemplate "{MODULE.DEPLOYMENT}/v1/install-plannotator.sh.tmpl.source" $data '),
+        ):
+            with self.subTest(relative=relative, before=before), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.copy_source_fixture(root)
+                target = root / relative
+                source = target.read_text(encoding="utf-8")
+                self.assertIn(before, source)
+                target.write_text(source.replace(before, after), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    MODULE.source_check(root)
+
+    def test_native_release_bindings_reject_independent_mutations(self):
+        release_include = f'include "{MODULE.DEPLOYMENT}/release.json"'
+        cases = [
+            (MODULE.VERSION_TARGET, release_include, "selected Darwin pin"),
+            (MODULE.VERSION_TARGET, ".plannotatorCLI", "selected Darwin pin"),
+            (MODULE.INSTALLER, release_include, "selected Darwin pin"),
+            (MODULE.INSTALLER, ".plannotatorCLI", "selected Darwin pin"),
+            (f"{MODULE.DEPLOYMENT}/server.jsonc.tmpl.source",
+             '(printf "@plannotator/opencode@%s" $release.plannotatorPlugin)', "selected server plugin"),
+        ]
+        for name in ("launch.sh.source", "plannotator.tmpl.source"):
+            cases.extend((f"{MODULE.DEPLOYMENT}/{name}", needle, "selected launcher")
+                         for needle in (release_include, ".plannotatorCLI"))
+        for relative, needle, message in cases:
+            with self.subTest(relative=relative, missing=needle), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.copy_source_fixture(root)
+                self.assertEqual(MODULE.native_source_check(root), "0.29.20")
+                target = root / relative
+                original = target.read_text(encoding="utf-8")
+                self.assertIn(needle, original)
+                changed = original.replace(needle, "")
+                self.assertNotEqual(changed, original)
+                target.write_text(changed, encoding="utf-8")
+                expected_error = message if message == "selected server plugin" else re.escape(relative) + ": " + message
+                with self.assertRaisesRegex(ValueError, expected_error):
+                    MODULE.native_source_check(root)
+
+    def test_captured_installer_split_delimiter_requires_exactly_one_occurrence(self):
+        relative = f"{MODULE.DEPLOYMENT}/v1/install-plannotator.sh.tmpl.source"
+        delimiter = "set -euo pipefail\n"
+        for count in (0, 2):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.copy_source_fixture(root)
+                self.assertEqual(MODULE.native_source_check(root), "0.29.20")
+                target = root / relative
+                original = target.read_text(encoding="utf-8")
+                self.assertEqual(original.count(delimiter), 1)
+                changed = original.replace(delimiter, delimiter * count)
+                self.assertEqual(changed.count(delimiter), count)
+                target.write_text(changed, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "captured installer must contain exactly one strict-mode split delimiter"):
+                    MODULE.native_source_check(root)
 
     def test_container_claude_mirror_must_match(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -224,6 +331,34 @@ class PlannotatorConfigTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "CLI is missing"):
                     MODULE.runtime_check(self.source_version(), root)
 
+    def test_native_runtime_keeps_independent_claude_marketplace_pin(self):
+        native = "0.29.20"
+        shared = self.source_version()
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            pin = home / ".config/dotfiles/versions/plannotator"
+            pin.parent.mkdir(parents=True)
+            pin.write_text(native + "\n", encoding="utf-8")
+            settings = home / ".plannotator/config.json"
+            settings.parent.mkdir()
+            settings.write_text(json.dumps({"share": "disabled", "jina": False, "claudeCodeMod": True}), encoding="utf-8")
+
+            def run(arguments, **kwargs):
+                if arguments == ["/fake/plannotator", "--version"]:
+                    output = "plannotator " + native + "\n"
+                elif arguments == ["/fake/claude", "plugin", "marketplace", "list", "--json"]:
+                    output = json.dumps([{"name": "plannotator", "ref": "v" + shared}])
+                elif arguments == ["/fake/claude", "plugin", "list", "--json"]:
+                    output = json.dumps([{"id": "plannotator@plannotator", "version": shared, "enabled": True}])
+                else:
+                    self.fail("unexpected runtime probe: " + repr(arguments))
+                return subprocess.CompletedProcess(arguments, 0, stdout=output, stderr="")
+
+            with patch.dict("os.environ", {"PLANNOTATOR_PIN_VERSION": native}, clear=True), \
+                    patch.object(MODULE.shutil, "which", side_effect=lambda name: "/fake/" + name), \
+                    patch.object(MODULE.subprocess, "run", side_effect=run):
+                self.assertEqual(MODULE.runtime_check(native, home, claude_version=shared), "/fake/plannotator")
+
     def test_malformed_source_claude_settings_fails_closed(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -245,10 +380,11 @@ class PlannotatorDeploymentTests(unittest.TestCase):
         for platform in ("windows", "linux", "wsl2", "macos"):
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
+                fixture_env = plannotator_fixture_env(root)
                 source = root / "source"
                 source.mkdir()
                 (source / ".chezmoiignore").write_text(
-                    render_template(".chezmoiignore", platform), encoding="utf-8"
+                    render_template(".chezmoiignore", platform, environment=fixture_env), encoding="utf-8"
                 )
                 versions = source / "private_dot_config/dotfiles/versions"
                 versions.mkdir(parents=True)
@@ -264,14 +400,14 @@ class PlannotatorDeploymentTests(unittest.TestCase):
                 destination = root / "home"
                 destination.mkdir()
                 command = [
-                    "chezmoi", "--config", str(config), "--source", str(source),
+                    shutil.which("chezmoi"), "--config", str(config), "--source", str(source),
                     "--destination", str(destination), "--override-data",
                     json.dumps({"plannotator_version": version}),
                 ]
 
                 def run(*args):
                     result = subprocess.run(
-                        [*command, *args], capture_output=True, text=True, check=False
+                        [*command, *args], capture_output=True, text=True, check=False, env=fixture_env
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
                     return result.stdout
@@ -299,6 +435,7 @@ class PlannotatorDeploymentTests(unittest.TestCase):
 
 
 class PlannotatorWrapperTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("chezmoi"), "chezmoi is unavailable")
     def test_wrappers_validate_pin_before_dry_run(self):
         paths = (
             "bin/executable_opencode-plannotator.tmpl",
@@ -309,20 +446,13 @@ class PlannotatorWrapperTests(unittest.TestCase):
         for relative in paths:
             with self.subTest(relative=relative), tempfile.TemporaryDirectory() as temporary:
                 home = Path(temporary)
-                rendered = (ROOT / relative).read_text(encoding="utf-8")
-                for template, value in (
-                    ("{{ .plannotator_ports.host.build }}", "8993-8998"),
-                    ("{{ .plannotator_ports.host.custom }}", "9004-9009"),
-                    ("{{ .plannotator_ports.devcontainer.build }}", "9993-9998"),
-                    ("{{ .plannotator_ports.devcontainer.custom }}", "10004-10009"),
-                ):
-                    rendered = rendered.replace(template, value)
+                rendered = render_template(relative, "macos", environment=plannotator_fixture_env(home))
                 self.assertNotIn("{{", rendered)
                 wrapper = write_executable(home / Path(relative).name.removeprefix("executable_").removesuffix(".tmpl"), rendered)
                 bash = compatible_bash(ROOT / relative, home)
                 self.assertIsNotNone(bash, "requires Bash with access to the checkout and fixture")
                 pin = home / ".config/dotfiles/versions/plannotator"
-                env = {**os.environ, "HOME": str(home), "PLANNOTATOR_PIN_VERSION": "0.0.0", "OPENCODE_PLANNOTATOR_DRY_RUN": "1"}
+                env = {**plannotator_fixture_env(home), "PLANNOTATOR_PIN_VERSION": "0.0.0", "OPENCODE_PLANNOTATOR_DRY_RUN": "1"}
 
                 def run():
                     command = bash_argv(bash, wrapper) if os.name == "nt" else [str(wrapper)]

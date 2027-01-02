@@ -1,0 +1,59 @@
+{{- $original := include "configs/opencode-v2/macos-2.4.5/specialist-intake/overlays/global-root.jsonc.source" -}}
+{{- $base := $original | fromJson -}}
+{{- $_ := unset $base "plugin" -}}
+{{- $_ = set $base "experimental" (dict "subagent_depth" 1) -}}
+{{- $agentBlocks := regexFindAll `(?m)^  "agent":\{\n(?:    [^\n]+\n)+  \}` $original -1 -}}
+{{- if ne (len $agentBlocks) 1 -}}
+{{- fail "native agent source requires exactly one qualified agent block" -}}
+{{- end -}}
+{{- $agents := trimPrefix "  " (index $agentBlocks 0) -}}
+{{- range $id := list "plan" "plan-GPT-xhigh" -}}
+{{- $rows := regexFindAll (printf `(?m)^    "%s":\{[^\n]*\},?$` $id) $agents -1 -}}
+{{- if ne (len $rows) 1 -}}
+{{- fail (printf "native planner source shape/count: %s" $id) -}}
+{{- end -}}
+{{- $row := index $rows 0 -}}
+{{- $variant := "high" -}}
+{{- if eq $id "plan-GPT-xhigh" -}}{{- $variant = "xhigh" -}}{{- end -}}
+{{- $taskMaps := regexFindAll `"task":\{[^{}\n]*\}` $row -1 -}}
+{{- $endings := regexFindAll (printf `"task":\{[^{}\n]*\}\},"variant":"%s"\},?$` $variant) $row -1 -}}
+{{- if or (ne (len $taskMaps) 1) (ne (len $endings) 1) -}}
+{{- fail (printf "native planner task source shape/count: %s" $id) -}}
+{{- end -}}
+{{- $updated := regexReplaceAll `("task":\{[^{}\n]*\})` $row `${1},"execute":"deny","opencode_api":"deny"` -}}
+{{- $agents = replace $row $updated $agents -}}
+{{- end -}}
+{{- $_ = unset $base.provider "anthropic" -}}
+{{- $_ = unset $base.provider.openai.options "websearch_cited" -}}
+{{- $_ = unset (get $base.provider "anthropic-api").options "websearch_cited" -}}
+{{- $attestation := include "configs/opencode-v2/macos-deployment/attestation-options.json.source" | fromJson -}}
+{{- $_ = set $attestation "enabled" true -}}
+{{- $root := joinPath .chezmoi.homeDir ".config/opencode/compat" -}}
+{{- $search := include "configs/opencode-v2/macos-deployment/search-options.json.source" | fromJson -}}
+{{- $release := include "configs/opencode-v2/macos-deployment/release.json" | fromJson -}}
+{{- $_ = set $base "plugins" (list
+  "@tarquinen/opencode-dcp@3.2.2"
+  "@slkiser/opencode-quota@6.3.0"
+  (dict "package" (printf "@plannotator/opencode@%s" $release.plannotatorPlugin) "options" (dict "workflow" "plan-agent" "runtime" "cli" "planningAgents" (list "plan" "plan-GPT-xhigh" "special-builder" "agent-engineer")))
+  "cc-safety-net@2.12.7"
+  "envsitter-guard@0.1.1"
+  "@mohak34/opencode-notifier@1.3.3"
+  (dict "package" (printf "file://%s/agent-identity" $root) "options" (dict "enabled" true))
+  (dict "package" (printf "file://%s/agent-attestation" $root) "options" $attestation)
+  (dict "package" (printf "file://%s/websearch-cited" $root) "options" $search)
+  (dict "package" (printf "file://%s/permission-capture" $root) "options" (dict "enabled" true))
+) -}}
+{
+{{- $first := true -}}
+{{- range $key, $value := $base -}}
+{{- if not $first }},{{ end }}
+{{- $first = false }}
+{{- if eq $key "permission" }}
+  {{ regexFind `(?s)"permission": \{.*?\n  \}` (include "configs/opencode-v2/macos-deployment/v1/opencode.jsonc.source") }}
+{{- else if eq $key "agent" }}
+  {{ $agents }}
+{{- else }}
+  {{ $key | toJson }}: {{ $value | toPrettyJson }}
+{{- end -}}
+{{- end }}
+}

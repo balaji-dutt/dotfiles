@@ -165,11 +165,14 @@
         "behavior_requirements": [
           {"id": "failure-ansible-task-syntax", "kind": "failure", "description": "Block task syntax failures and unavailable validators in normal and strict modes.", "status": "covered"},
            {"id": "failure-blocking-diagnostics", "kind": "failure", "description": "Return nonzero and preserve actionable ERROR diagnostics for required audit failures.", "status": "covered"},
-           {"id": "failure-wsl-host-parser-fallback", "kind": "failure", "description": "Bound WSL host PowerShell launch probes to 10 seconds, select the container fallback when the host cannot launch, and preserve real host and fallback parser failures.", "status": "covered"},
+           {"id": "failure-shell-template-rendering", "kind": "failure", "description": "Reject failed shell-template rendering and invalid rendered Bash before accepting repository-only shell checks.", "status": "covered"},
+            {"id": "failure-wsl-host-parser-fallback", "kind": "failure", "description": "Bound WSL host PowerShell launch probes to 10 seconds, select the container fallback when the host cannot launch, and preserve real host and fallback parser failures.", "status": "covered"},
           {"id": "safety-ansible-task-wrapper", "kind": "safety", "description": "Use syntax-only static imports without executing tasks or changing sources, and clean per-invocation wrappers on success and failure.", "status": "covered"},
-          {"id": "safety-dry-run-boundary", "kind": "safety", "description": "Keep managed-target validation dry-run only and avoid applying repository or host changes.", "status": "covered"},
+           {"id": "safety-dry-run-boundary", "kind": "safety", "description": "Keep managed-target validation dry-run only and avoid applying repository or host changes.", "status": "covered"},
+           {"id": "safety-shell-template-byte-separation", "kind": "safety", "description": "Preserve rendered shell bytes separately from diagnostics, never execute or alter source scripts, and clean only owned render files on success and failure.", "status": "covered"},
           {"id": "success-ansible-task-dispatch", "kind": "success", "description": "Wrap ansible/tasks YAML for local and container syntax checks on both entrypoints while checking playbooks directly and linting original inputs.", "status": "covered"},
-          {"id": "success-cross-platform-dispatch", "kind": "success", "description": "Dispatch managed, repository-only, template, shell, PowerShell, and config checks consistently.", "status": "covered"},
+           {"id": "success-cross-platform-dispatch", "kind": "success", "description": "Dispatch managed, repository-only, template, shell, PowerShell, and config checks consistently.", "status": "covered"},
+           {"id": "success-shell-template-dispatch", "kind": "success", "description": "Render repository-only shell templates before required Bash syntax and advisory or strict ShellCheck, retain original log subjects, and leave raw shell dispatch unchanged.", "status": "covered"},
           {"id": "success-windows-peer-reminder", "kind": "success", "description": "Emit executable PowerShell Python invocations for reachable restricted peers and verbatim unverified statements after successful eligible checks, preserving exemptions, disable controls, missing-config silence, and nonblocking probe failures.", "status": "covered"}
         ]
       },
@@ -738,7 +741,7 @@
       "coverage": {
         "status": "partial",
         "work_item": "dots-4jy.10.5.2",
-        "test_paths": ["tests/test_cbm_auto_index_hook.py", "tests/test_cbm_prune_orphans.py", "tests/test_chezmoi_lifecycle_render.py", "tests/test_ffpwa_refresh.py", "tests/test_host_ai_plugin_refresh_posix.py", "tests/test_macos_lifecycle_boundaries.py", "tests/test_opencode_v1.py", "tests/test_repo_ops.py", "tests/test_retire_legacy_cbm_mise.py", "tests/test_shell_lifecycle.py", "tests/test_wsl_lifecycle_boundaries.py"],
+        "test_paths": ["tests/test_cbm_auto_index_hook.py", "tests/test_cbm_prune_orphans.py", "tests/test_chezmoi_lifecycle_render.py", "tests/test_ffpwa_refresh.py", "tests/test_host_ai_plugin_refresh_posix.py", "tests/test_macos_lifecycle_boundaries.py", "tests/test_opencode_macos_deployment.py", "tests/test_opencode_v1.py", "tests/test_repo_ops.py", "tests/test_retire_legacy_cbm_mise.py", "tests/test_shell_lifecycle.py", "tests/test_wsl_lifecycle_boundaries.py"],
         "behavior_requirements": [
           {"id": "failure-cbm-auto-index-gate", "kind": "failure", "description": "Skip with a warning and zero status when the CBM CLI will not start while CBM sessions hold the daemon admission gate, and fail with the underlying diagnostic when no live session explains the failure.", "status": "covered"},
           {"id": "failure-cbm-prune-hook", "kind": "failure", "description": "Warn and exit zero when no Python 3.9 interpreter is available, and propagate a nonzero pruner status.", "status": "covered"},
@@ -748,6 +751,7 @@
           {"id": "failure-opencode-hold", "kind": "failure", "description": "Reject unsupported installed versions, PATH conflicts, command failures, and unverified Homebrew holds.", "status": "covered"},
           {"id": "failure-plannotator-claude-pin", "kind": "failure", "description": "Qualify installed Claude Plannotator version and enabled-state readback against isolated fixtures; marketplace registration drift is already exercised by the host refresh tests.", "status": "planned"},
           {"id": "failure-selected-hook-errors", "kind": "failure", "description": "Propagate selected lifecycle hook command and validation failures with actionable diagnostics.", "status": "covered"},
+          {"id": "failure-selected-macos-hold-drift", "kind": "failure", "description": "Refuse mismatched installed or binary release versions before pinning in selected-Darwin fake-command fixtures.", "status": "covered"},
           {"id": "failure-shell-lifecycle-errors", "kind": "failure", "description": "Propagate commit-template writes, installer checksum validation, and selected lifecycle command failures without replacing valid state.", "status": "covered"},
           {"id": "failure-uv-tool-unavailable", "kind": "failure", "description": "Stop macOS hydration with an actionable error when a nonempty uv manifest cannot be installed without uv.", "status": "covered"},
           {"id": "failure-wsl-copy-and-overlay", "kind": "failure", "description": "Preserve existing fixture destinations when the redirected WSL gitignore copy, overlay render, or overlay install fails; propagate nonzero diagnostics.", "status": "covered"},
@@ -759,6 +763,7 @@
           {"id": "safety-opencode-pin-only", "kind": "safety", "description": "Limit Homebrew mutation to pinning installed OpenCode, preserve unrelated pins, and no-op without a manager or package.", "status": "covered"},
           {"id": "safety-plannotator-marketplace-bootstrap", "kind": "safety", "description": "Register only the pinned GitHub marketplace when absent; reject mismatched registrations and do not update after registration failure.", "status": "covered"},
           {"id": "safety-selected-fixture-boundaries", "kind": "safety", "description": "Keep selected cleanup, installer, optional-tool, and platform-dispatch tests inside temporary filesystems with fake network and host commands.", "status": "covered"},
+          {"id": "safety-selected-macos-hook-isolation", "kind": "safety", "description": "Preserve captured v1 installer and hold outputs outside selected Darwin; keep sync-reminder output selection-independent and bound to relocated v1 inputs without deployment side effects.", "status": "covered"},
           {"id": "safety-wsl-redirected-host-paths", "kind": "safety", "description": "Require exact fail-closed fixture redirects for hard-coded WSL gitignore and devdrive targets, confine resolved paths, and assert synthetic unsupported-host no-ops without executing real host mounts or secret providers.", "status": "covered"},
           {"id": "success-cbm-auto-index-reconciliation", "kind": "success", "description": "Leave an already-enabled cache untouched, set auto_index only when the cache reports a non-true value, reverify it afterwards, and probe for live CBM sessions with a pattern that still matches a Linux-truncated process name.", "status": "covered"},
           {"id": "success-cbm-prune-hook-dispatch", "kind": "success", "description": "Run the CBM orphan pruner with --apply under isolated Python and protect the chezmoi working tree with --keep.", "status": "covered"},
@@ -769,6 +774,7 @@
           {"id": "success-plannotator-marketplace-bootstrap", "kind": "success", "description": "Register an absent Claude Plannotator marketplace at the matching tag and verify readback before continuing the refresh.", "status": "covered"},
           {"id": "success-render-platform-fixtures", "kind": "success", "description": "Render all lifecycle templates with synthetic Linux, macOS, Windows, and WSL2 data and parse non-empty POSIX outputs.", "status": "covered"},
           {"id": "success-selected-idempotent-hooks", "kind": "success", "description": "Render and execute selected host refresh, commit-template, cleanup, installer, and retirement hooks idempotently against synthetic state.", "status": "covered"},
+          {"id": "success-selected-macos-pin-pair", "kind": "success", "description": "Render matching selected Plannotator CLI, installer, server and launcher pins, and exercise exact OpenCode hold metadata through stubbed package commands.", "status": "covered"},
           {"id": "success-wsl-scoped-lifecycle", "kind": "success", "description": "Copy fixture gitignore content, publish only matched synthetic overlays idempotently, configure only fixture Git, and select Debian versus non-Debian WSL cleanup.", "status": "covered"}
         ]
       },
@@ -852,7 +858,7 @@
         "dot_claude/hooks/executable_feature-ci-reminder.py",
         "dot_claude/hooks/executable_gate-bd-destructive.sh",
         "dot_claude/hooks/executable_resolve-python3",
-        "private_dot_config/opencode/opencode-profile.sh",
+        "private_dot_config/opencode/opencode-profile.sh.tmpl",
         "private_dot_config/opencode/plugins/opencode-feature-ci-reminder.js",
         "private_dot_config/opencode/plugins/opencode-permission-capture.js",
         "private_dot_config/opencode/plugins/opencode-quota-anthropic-compat.js",
@@ -867,20 +873,23 @@
       "coverage": {
         "status": "covered",
         "work_item": "dots-4jy.10.4.3",
-        "test_paths": ["tests/test_feature_ci_reminders.py", "tests/test_managed_ai_adapters.py", "tests/test_opencode_profile_refresh.py", "tests/test_opencode_project_deps_guard.py", "tests/test_resolve_python3.py"],
+        "test_paths": ["tests/test_feature_ci_reminders.py", "tests/test_managed_ai_adapters.py", "tests/test_opencode_macos_deployment.py", "tests/test_opencode_profile_refresh.py", "tests/test_opencode_project_deps_guard.py", "tests/test_resolve_python3.py"],
         "behavior_requirements": [
           {"id": "failure-exitplan-guard-fail-open", "kind": "failure", "description": "Stay silent for unrelated tools, malformed input, a missing attached plan or plan path, and plan files that are missing, unreadable, or undecodable, so the ExitPlanMode guard never blocks plan approval on its own error.", "status": "covered"},
           {"id": "failure-ineligible-commit-reminder", "kind": "failure", "description": "Remain silent and clear transient state for failed or no-op commits and repositories without a valid feature-CI capability contract.", "status": "covered"},
           {"id": "failure-invalid-profile-or-project", "kind": "failure", "description": "Reject invalid profile and project dependency state with stable nonzero diagnostics.", "status": "covered"},
           {"id": "failure-managed-adapter-fallbacks", "kind": "failure", "description": "Reject malformed requests and state, preserve conservative provider fallback behavior, and keep permission capture failures from changing permission decisions.", "status": "covered"},
+          {"id": "failure-selected-macos-profile-conflicts", "kind": "failure", "description": "Reject nondefault profile selection, conflicting configuration and missing or mismatched Plannotator pins before binary dispatch in synthetic selected-Darwin fixtures.", "status": "covered"},
           {"id": "safety-destructive-and-secret-guards", "kind": "safety", "description": "Enforce destructive Beads policy when hook prerequisites parse successfully, preserve fail-open behavior when they do not, and prevent adapters from exposing or using production secrets in tests.", "status": "covered"},
           {"id": "safety-exitplan-stale-plan", "kind": "safety", "description": "Deny ExitPlanMode when the attached plan differs from the plan file, and give the model a way to stop, so a plan reviewer never sees a version older than the file.", "status": "covered"},
           {"id": "safety-local-reminder-boundary", "kind": "safety", "description": "Limit post-commit adapters to local Git inspection and context injection without publication, merge, ref deletion, or implicit permission expansion.", "status": "covered"},
           {"id": "safety-python-interpreter-resolution", "kind": "safety", "description": "Reject a python3 that resolves in PATH but does not run, and report a missing interpreter or hook script as a non-blocking hook error (never exit 2), so a hook guard is never skipped silently and a missing file never blocks every tool call.", "status": "covered"},
+          {"id": "safety-selected-macos-profile-no-maintenance", "kind": "safety", "description": "Keep selected profile use independent of operator state and enrollment, preserve unrelated private files, and leave project configuration unchanged in disposable launch fixtures.", "status": "covered"},
           {"id": "success-cross-harness-ci-guidance", "kind": "success", "description": "Inject equivalent repository-scoped prepare-ci guidance after successful HEAD-changing wrapper commits in Claude and OpenCode.", "status": "covered"},
           {"id": "success-exitplan-current-plan", "kind": "success", "description": "Allow ExitPlanMode when the attached plan matches the plan file, ignoring surrounding whitespace and CRLF line endings.", "status": "covered"},
           {"id": "success-managed-compatibility", "kind": "success", "description": "Map quota, cited-search, and permission-capture requests through their supported cache, citation, and redaction contracts.", "status": "covered"},
-          {"id": "success-profile-and-project-dispatch", "kind": "success", "description": "Refresh valid profiles and accept valid project dependency state through isolated adapters.", "status": "covered"}
+          {"id": "success-profile-and-project-dispatch", "kind": "success", "description": "Refresh valid profiles and accept valid project dependency state through isolated adapters.", "status": "covered"},
+          {"id": "success-selected-macos-profile-context", "kind": "success", "description": "Render the selected default-only profile and explicit host overlay with the approved pin, preserve argument forwarding, and retain captured v1 output for missing/false selectors and synthetic non-Darwin platforms.", "status": "covered"}
         ]
       },
       "rationale": "Registered offline suites cover managed OpenCode compatibility, destructive Beads policy, the stale-plan ExitPlanMode guard, feature-CI reminders, profiles, and dependency guards without live credentials, network, or Beads mutations."
@@ -989,6 +998,66 @@
         ]
       },
       "rationale": "These are inactive managed sources, not an activation or host-upgrade workflow. Coverage includes offline packaging, pure-filter/synthetic-helper evidence and bounded point-time primary-definition provenance, not exact earlier request/retry proof, complete overlays/model/permission proof, actual-host dispatch or live OAuth. Unsupported source cases omit both fields. Workspace ancestry, PowerShell rewriting, new receipts and full-history attribution remain gated. Incremental dots-366p prepared-source support does not close or reclassify dots-qqca, dots-u9ak, dots-cucg or dots-4qc; their existing status and runtime gaps remain. Provisioning is explicit in the installed target and never runs at startup or during apply."
+    },
+    {
+      "id": "opencode-macos-deployment",
+      "classification": "owned",
+      "paths": [
+        "configs/opencode-v2/macos-deployment/launch.sh.source",
+        "configs/opencode-v2/macos-deployment/macos-opencode-pin.sh.tmpl.source",
+        "configs/opencode-v2/macos-deployment/plannotator.tmpl.source",
+        "configs/opencode-v2/macos-deployment/profile.sh.source",
+        "configs/opencode-v2/macos-deployment/v1/install-plannotator.sh.tmpl.source",
+        "configs/opencode-v2/macos-deployment/v1/macos-opencode-pin.sh.tmpl.source",
+        "configs/opencode-v2/macos-deployment/v1/opencode-plannotator-custom.tmpl.source",
+        "configs/opencode-v2/macos-deployment/v1/opencode-plannotator.tmpl.source",
+        "configs/opencode-v2/macos-deployment/v1/opencode-profile.sh.source",
+        "private_dot_config/opencode/macos-v2/launch.sh.tmpl",
+        "private_dot_config/opencode/skill/prompt-evaluator/references/install-promptfoo.ps1.tmpl",
+        "private_dot_config/opencode/skill/prompt-evaluator/references/install-promptfoo.sh.tmpl"
+      ],
+      "owner": {"kind": "repository", "name": "Mac-selected OpenCode source templates and thin selection wrappers"},
+      "languages": ["bash", "powershell", "shell"],
+      "platforms": ["linux", "macos", "wsl2"],
+      "risk": "critical",
+      "side_effects": ["filesystem", "host-config", "installer", "network", "process"],
+      "test_layers": ["contract", "integration", "provenance", "render"],
+      "coverage": {
+        "status": "covered",
+        "work_item": "dots-366p",
+        "test_paths": ["tests/test_opencode_macos_deployment.py", "tests/test_opencode_macos_operator.py"],
+        "behavior_requirements": [
+          {"id": "failure-selected-source-drift", "kind": "failure", "description": "Reject missing or conflicting pins and incorrect target hashes, modes, types, import closure or owner-bundle renders in isolated fixtures before qualifying source images.", "status": "covered"},
+          {"id": "safety-ordinary-launch-boundary", "kind": "safety", "description": "Keep ordinary profile and launcher fixtures free of operator, enrollment, project writes and dependency installation; newly created disposable worktrees inherit tracked configuration through Git.", "status": "covered"},
+          {"id": "safety-platform-and-owner-isolation", "kind": "safety", "description": "Keep selection Darwin-only and default-off, emit the unchanged 22 owner payloads through thin wrappers, and preserve unmanaged siblings through populated forward/inverse fixture transitions.", "status": "covered"},
+          {"id": "success-selected-deployment-source", "kind": "success", "description": "Render the selected global target/import closure, ordered policy and host overlay, explicit client/quota contracts and paired Plannotator pins while retaining captured v1 output when unselected.", "status": "covered"}
+        ]
+      },
+      "rationale": "The v1 .source files here are active include inputs for the default-v1 branches, distinct from the immutable archived macos-2.4.5/source-inputs packet. Native skill verifier templates are repository-owned include wrappers only; their emitted bytes remain immutable owner payloads classified under the existing vendored specialist intake. POSIX modes and isolated chezmoi fixtures exercise synthetic Darwin, Linux, WSL and Windows render data, not native Windows execution. Coverage establishes source and fixture contracts only, not actual deployment, runtime, package recovery or rollback readiness. Declarative non-candidate templates are validated by the same deployment module without expanding automation ownership selectors."
+    },
+    {
+      "id": "opencode-macos-operator",
+      "classification": "owned",
+      "paths": ["assets/opencode-macos-cutover.py"],
+      "owner": {"kind": "repository", "name": "one-time OpenCode Mac source handoff and maintenance helper"},
+      "languages": ["python"],
+      "platforms": ["linux", "macos", "wsl2"],
+      "risk": "critical",
+      "side_effects": ["filesystem", "host-config", "process", "secrets"],
+      "test_layers": ["contract", "integration", "unit"],
+      "coverage": {
+        "status": "covered",
+        "work_item": "dots-366p",
+        "test_paths": ["tests/test_opencode_macos_deployment.py", "tests/test_opencode_macos_operator.py"],
+        "behavior_requirements": [
+          {"id": "failure-source-and-maintenance-conflicts", "kind": "failure", "description": "Reject wrong committed input identities, hashes, obsolete global references, generated-consumer mutations, changed owned images, missing source commits and stubbed server/catalog identity or reasoning drift.", "status": "covered"},
+          {"id": "safety-exact-retirement-and-recovery", "kind": "safety", "description": "Exercise exact qualified file retirements and inverse transitions with private intent journals, interruption recovery and preimage/postimage conflicts; refuse links, foreign owners and unmanaged replacements while preserving siblings.", "status": "covered"},
+          {"id": "safety-one-time-sampling-and-private-child", "kind": "safety", "description": "Limit synthetic maintenance writes to exact sampling documents and selected globals, restore committed final sampling images on resume/abort, require foreground confirmation, and keep stubbed child secrets and receipts private with bounded owned-child cleanup.", "status": "covered"},
+          {"id": "success-inert-source-handoff", "kind": "success", "description": "Build and seal inert source-change plans against reviewed/landed object fixtures, retain AT generated/canonical bytes through exact ordered global-bundle composition, and keep launch/enrollment commands absent.", "status": "covered"},
+          {"id": "success-synthetic-maintenance-sequence", "kind": "success", "description": "Drive the one-time selector, client merge, global-image confirmation, baseline/final sampling and source-recovery gates with fake native commands and captured source inputs.", "status": "covered"}
+        ]
+      },
+      "rationale": "Consequential one-time maintenance automation is tested through private temporary homes, exact source images, populated target fixtures and stubbed foreground servers/API responses. The captured v1 inheritance seam checks actual raw/blob identities without inventing an inherited runtime route. Tests exercise refusals, interruption journals and preservation; operator declarations and synthetic success are not package, backup, native-runtime, deployment or rollback-readiness evidence. The helper is not an ordinary-launch dependency and does not publish project source or install packages. POSIX filesystem and process fixtures make no native Windows support claim."
     },
     {
       "id": "opencode-plugin-runtime",
@@ -1325,8 +1394,8 @@
       "risk": "high",
       "side_effects": ["filesystem", "git", "network", "process"],
       "test_layers": ["contract", "integration", "unit"],
-      "coverage": {"status": "partial", "work_item": "dots-4jy.10.2.4", "test_paths": ["tests/test_automation_provenance.py", "tests/test_opencode_workspace_overrides.py", "tests/test_plannotator_config.py", "tests/test_plannotator_sync.py", "tests/test_sync_tooling.py"], "behavior_requirements": []},
-      "rationale": "Registered offline suites cover devcontainer mirror idempotency and cleanup, sync/render sequencing, fixture-scoped secret rendering, wrapper dispatch, statusline drift, and workspace override merging and remapping. Plannotator fixtures cover successful canonical/mirror byte parity, transformed stubs, hashes, idempotency and complete Renovate pin grouping; missing/stale mirror checks and download failures; and symlink rejection, unrelated settings preservation and explicit partial-write failures. Other sync-tooling gaps remain planned."
+      "coverage": {"status": "partial", "work_item": "dots-4jy.10.2.4", "test_paths": ["tests/test_automation_provenance.py", "tests/test_opencode_macos_deployment.py", "tests/test_opencode_workspace_overrides.py", "tests/test_plannotator_config.py", "tests/test_plannotator_sync.py", "tests/test_sync_tooling.py"], "behavior_requirements": []},
+      "rationale": "Registered offline suites cover devcontainer mirror idempotency and cleanup, sync/render sequencing, fixture-scoped secret rendering, wrapper dispatch, statusline drift, and workspace override merging and remapping. Plannotator fixtures cover successful canonical/mirror byte parity, transformed stubs, hashes, idempotency and complete Renovate pin grouping; missing/stale mirror checks and download failures; and symlink rejection, unrelated settings preservation and explicit partial-write failures. Current source checks bind the default-v1 host pin to its relocated capture and the selected Darwin CLI/plugin pair to deployment release metadata. Deployment fixtures render both selections without qualifying installed CLI state; independent container v1 synchronization remains a source policy, not deployment evidence. Other sync-tooling gaps remain planned."
     },
     {
       "id": "test-foundation",
@@ -1398,10 +1467,10 @@
       "coverage": {
         "status": "partial",
         "work_item": "dots-4jy.10.3",
-        "test_paths": ["tests/test_aoe_notify.py", "tests/test_devcontainer_launch.py", "tests/test_ffpwa_refresh.py", "tests/test_macos_maintenance.py", "tests/test_opencode_notifier_bridge.py", "tests/test_plannotator_config.py", "tests/test_sync_tooling.py", "tests/test_user_command_wrappers.py"],
+        "test_paths": ["tests/test_aoe_notify.py", "tests/test_devcontainer_launch.py", "tests/test_ffpwa_refresh.py", "tests/test_macos_maintenance.py", "tests/test_opencode_macos_deployment.py", "tests/test_opencode_notifier_bridge.py", "tests/test_plannotator_config.py", "tests/test_sync_tooling.py", "tests/test_user_command_wrappers.py"],
         "behavior_requirements": []
       },
-      "rationale": "Registered offline suites cover notifications, devcontainer launch actions and the workspace picker, commit and editor wrappers, WSL browser launch forwarding, host Plannotator profiles, OpenCode Go key refresh and credential-safe refusals in both host OpenCode wrappers, NFS path and lock safety, VNC preference/process transitions, Kanban pin check/write and release checksum fallback in a disposable repo with fake curl, and Promptfoo runtime dispatch and failure paths in synthetic homes. Credential fixtures do not verify live provider authentication or AoE rollout. Devcontainer rebuild fixtures cover success-only VS Code guidance, stdout and failure-status preservation, preflight refusals, process-group interruption, and nonfatal advisory-write failure; they do not exercise the VS Code UI. Maintenance tests use fake system commands and bounded fixture state. Native macOS side effects remain syntax-only rather than platform-smoked, so this broad row stays partial."
+      "rationale": "Registered offline suites cover notifications, devcontainer launch actions and the workspace picker, commit and editor wrappers, WSL browser launch forwarding, host Plannotator profiles, OpenCode Go key refresh and credential-safe refusals in both host OpenCode wrappers, NFS path and lock safety, VNC preference/process transitions, Kanban pin check/write and release checksum fallback in a disposable repo with fake curl, and Promptfoo runtime dispatch and failure paths in synthetic homes. Selected Mac launcher fixtures retain manual/--auto arguments, approved pins, trusted environment loading and build/custom pools without operator state, enrollment or project writes; default-v1 output remains captured and synthetic platform rendering is not native Windows execution. Credential fixtures do not verify live provider authentication or AoE rollout. Devcontainer rebuild fixtures cover success-only VS Code guidance, stdout and failure-status preservation, preflight refusals, process-group interruption, and nonfatal advisory-write failure; they do not exercise the VS Code UI. Maintenance tests use fake system commands and bounded fixture state. Native macOS side effects remain syntax-only rather than platform-smoked, so this broad row stays partial."
     },
     {
       "id": "vendored-review-loop-v2",

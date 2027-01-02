@@ -1,9 +1,10 @@
 # Inactive OpenCode compatibility plugins
 
-These files are managed assets, not active plugin registrations. They live
-outside `plugins/` and `plugin/`, are not added to any current configuration,
-and install no dependencies during chezmoi apply or container startup.
-Your existing OpenCode v1 bridge and configuration remain unchanged.
+These files live outside `plugins/` and `plugin/`. The default-off Darwin-only
+Mac v2 source selection registers identity, attestation, cited-search and capture;
+it has not been applied or activated. Other configurations retain their separate
+v1 contract. No dependencies are installed during apply, startup or ordinary launch.
+The auth-choice and DCP-output sidecars remain parked for the selected Mac route.
 
 ## Contents and support boundary
 
@@ -55,8 +56,8 @@ hop. **The inspected 2.0.28 public session location is directory-only, so
 workspace-scoped contexts fail closed for both persistence and handoff.**
 Directory-only fixtures do not qualify workspace-scoped runtime collection.
 Direct PowerShell rewriting remains disabled; unsupported handoffs retain the
-wrapper's tool-only fallback. Supported source observations use the point-time
-contract below; unsupported sources omit both source fields while preserving
+wrapper's tool-only fallback. Supported source observations use the canonical
+contract referenced below; unsupported sources omit both source fields while preserving
 independently qualified participation.
 
 Container materialization admits only the five existing support modules needed
@@ -97,14 +98,20 @@ Unsupported or ambiguous sources omit both fields without dropping valid
 participation. See “V2 point-time source observations” in the dotfiles repository's
 `docs/git-agent-attestation.md` for supported sources, frozen results, bounds and evidence.
 
-The inactive specialist intake supplies a flat disabled `preparedSources`
-path/SHA-256 option for exactly two owner-root-relative destinations. Its native
-generated marker requires a valid pinned map; missing or invalid mapping omits
-both fields without handwritten fallback. No source root is promoted. In the
-dotfiles repository, see “V2 prepared specialist source map” in
-`docs/git-agent-attestation.md` for authoritative acceptance rules, and
-“Consumer intake and source qualification” in
-`docs/automation/opencode-v2-macos-cutover.md` for the shipped artifact.
+The inactive intake and Mac deployment each supply a pinned flat `preparedSources`
+option for exactly the two specialists. The managed layout binds the exact include
+wrappers, installed paths and unchanged payloads; a missing/invalid binding omits
+both fields without handwritten fallback. In the dotfiles repository, see
+“V2 prepared specialist source map” and “Managed deployment map and include wrappers”
+in `docs/git-agent-attestation.md` for the sole authoritative contract. See
+`docs/automation/opencode-v2-macos-cutover.md` for publication/maintenance boundaries
+and `docs/automation/opencode-v2-status.md` for evidence and pending gates.
+
+## Mac shared-source dependency prerequisite
+
+In the dotfiles repository, `docs/automation/opencode-v2-macos-cutover.md`
+owns the per-checkout offline dependency preparation contract.
+Key versions: Node 24+, pnpm 11.0.8, `jsonc-parser@3.3.1`, `picomatch@4.0.7`.
 
 ## Explicit cited-search options
 

@@ -686,7 +686,8 @@ class PackageObservationAndRecoveryBoundaryTests(unittest.TestCase):
             self.assertIn(boundary, limits)
 
     def assert_recovery_boundaries(self, text):
-        headings = list(re.finditer(r"^## Application-state recovery is separate[ \t]*\r?$",
+        heading = "## Future package, state and source recovery boundary"
+        headings = list(re.finditer(rf"^{re.escape(heading)}[ \t]*\r?$",
                                     text, flags=re.MULTILINE))
         self.assertEqual(len(headings), 1)
         recovery = re.split(r"^##[ \t]+", text[headings[0].end():],
@@ -696,12 +697,15 @@ class PackageObservationAndRecoveryBoundaryTests(unittest.TestCase):
             "database initialization can apply forward migrations, including changes to existing records",
             "neither legacy config normalization nor a separate formula name guarantees isolation or that v1 can read v2-written state",
             "opencode_config_dir changes config only, not all application storage",
-            "before any v2 process opens existing storage, later authorized execution must stop the relevant clients/services and obtain a consistent private pre-v2 snapshot",
+            "before any v2 process opens existing storage, stop the relevant clients/services and obtain a consistent private pre-v2 snapshot",
             "applicable configuration and persistent application boundaries, including sqlite wal/sidecars",
             "copying only a live opencode.db is not an established consistent backup procedure",
-            "this loses post-snapshot history/state from the restored v1 environment",
-            "user acceptance of that loss or a separately justified alternative is required before cutover",
+            "restored v1 omits later v2 sessions/history as the user accepted",
             "no reverse migration or lossless downgrade guarantee was established",
+            "configuration-only source recovery commits tied to actual migration commits",
+            "preserve unrelated product changes and refuse conflicting config edits",
+            "v1 cannot resume against v2 project source",
+            "restore selector before recovery/automation",
         ):
             self.assertIn(boundary, normalized)
 
@@ -729,20 +733,23 @@ class PackageObservationAndRecoveryBoundaryTests(unittest.TestCase):
         self.assert_recovery_boundaries(self.runbook)
 
     def test_runbook_boundary_removal_or_reversal_fails(self):
+        heading = "## Future package, state and source recovery boundary"
         for original, replacement in (
-            ("## Application-state recovery is separate", ""),
-            ("## Application-state recovery is separate",
-             "## Application-state recovery is separate\n\n## Application-state recovery is separate"),
-            ("## Application-state recovery is separate",
-             "## Application-state recovery is separate\n\n## Unrelated section"),
+            (heading, ""),
+            (heading, f"{heading}\n\n{heading}"),
+            (heading, f"{heading}\n\n## Unrelated section"),
             ("apply forward migrations", "leave existing databases untouched"),
             ("Neither", "Both"),
             ("not all application storage", "all application storage"),
-            ("Before any v2 process opens existing storage", "After v2 opens existing storage"),
+            ("Before any", "After a"),
             ("consistent private pre-v2", "best-effort post-v2"),
             ("including SQLite WAL/sidecars", "excluding SQLite WAL/sidecars"),
-            ("User acceptance of that loss", "Automatic acceptance of that loss"),
-            ("is required before cutover", "is optional after cutover"),
+            ("as the user accepted", "without user acceptance"),
+            ("guarantee was established", "guarantee is assumed"),
+            ("configuration-only source recovery commits", "arbitrary source restoration"),
+            ("refuse conflicting config edits", "overwrite conflicting config edits"),
+            ("v1 cannot resume against v2 project source", "v1 may resume against v2 project source"),
+            ("restore selector before recovery/automation", "leave the selector unchanged"),
         ):
             changed = self.runbook.replace(original, replacement)
             self.assertNotEqual(changed, self.runbook, original)

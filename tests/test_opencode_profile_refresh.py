@@ -11,10 +11,14 @@ import unittest
 from pathlib import Path
 
 from tests.support.powershell import require_fixture_powershell
+from tests.support.fixtures import load_script_module
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-HOST_HELPER = REPO_ROOT / "private_dot_config/opencode/opencode-profile.sh"
+HOST_HELPER = REPO_ROOT / "configs/opencode-v2/macos-deployment/v1/opencode-profile.sh.source"
+CURRENT_V1_SOURCE = load_script_module(
+    REPO_ROOT / "assets/check-opencode-v2-preparation.py", "_profile_current_v1_source",
+).current_v1_source
 CONTAINER_HELPER = (
     REPO_ROOT
     / "private_Documents/development/container-dotfiles/dotfiles"
@@ -67,6 +71,8 @@ def render_windows_template(
 
 class OpenCodeProfileFixture(unittest.TestCase):
     def setUp(self) -> None:
+        self.assertEqual(HOST_HELPER.read_bytes(), CURRENT_V1_SOURCE(
+            REPO_ROOT, "private_dot_config/opencode/opencode-profile.sh"))
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)

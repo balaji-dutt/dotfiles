@@ -49,6 +49,12 @@ private_Documents/development/container-dotfiles/dotfiles/dot_local/bin/executab
 # But PowerShell scripts must remain CRLF to be valid on Windows.
 *.ps1.tmpl text eol=crlf
 
+configs/opencode-v2/macos-deployment/** text eol=lf
+private_dot_config/opencode/agent/** text eol=lf
+private_dot_config/opencode/skill/** text eol=lf
+private_dot_config/opencode/macos-v2/** text eol=lf
+private_dot_config/opencode/opencode.jsonc.tmpl text eol=lf
+
 # Browser policy artifacts are hash-checked; keep vendored bytes stable.
 configs/browser-policies/** -text
 

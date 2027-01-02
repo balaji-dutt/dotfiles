@@ -1,0 +1,18 @@
+{
+  "providers": {
+    "off": [
+      "copilot", "anthropic-api", "openrouter", "cursor", "commandcode",
+      "alibaba-coding-plan", "alibaba-token-plan", "google-gemini-cli", "google-agy",
+      "zai", "zhipu", "minimax-coding-plan", "minimax-china-coding-plan",
+      "kimi-code-plan-global", "kimi-code-plan-cn", "deepseek", "xai", "xiaomi",
+      "opencode", "ollama-cloud", "custom"
+    ],
+    "custom": [],
+    "checking": {"requestTimeoutMs": 12000, "minIntervalMs": 600000}
+  },
+  "sidebar": {"show": true, "sessionTokens": true, "runsOut": true},
+  "collapsed": {"show": true, "window": {"opencode-go": "five_hour"}},
+  "statusLine": {"show": false, "home": true, "detail": "one", "window": {"opencode-go": "five_hour"}},
+  "toast": {"show": false, "afterReply": "off", "afterQuestion": false, "afterCompaction": false, "whenAllFail": false, "resetNotice": "off"},
+  "words": {"sessionTokens": "tree", "resetDecimals": 0}
+}

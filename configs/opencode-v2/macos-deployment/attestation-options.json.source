@@ -1,0 +1,9 @@
+{
+  "enabled": false,
+  "handoffMode": "command",
+  "dialect": "bash",
+  "preparedSources": {
+    "path": "configs/opencode-v2/macos-deployment/source-map.json",
+    "sha256": "488faa446fdb8892f861271e2eb693c8fcff98df77bb409bfaf6eb9fb3069e83"
+  }
+}

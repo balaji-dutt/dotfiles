@@ -298,3 +298,29 @@ TODO.md
 AGENTS.md
 CLAUDE.md
 renovate.json5
+
+{{ if and $isDarwin (get . "opencode_macos_v2" | default false) }}
+.config/opencode/agents/agent-engineer.md
+.config/opencode/agents/special-builder.md
+{{ range $bundle := list "plugin-developer" "prompt-engineer" "prompt-evaluator" "prompt-optimizer" "skill-creator" "skill-reviewer" }}
+.config/opencode/skills/{{ $bundle }}
+.config/opencode/skills/{{ $bundle }}/**
+{{ end }}
+.config/opencode/plugins/opencode-feature-ci-reminder.js
+.config/opencode/plugins/opencode-quota-anthropic-compat.js
+.config/opencode/plugins/opencode-agent-attestation.js
+.config/opencode/plugins/opencode-permission-capture.js
+.config/opencode/plugins/opencode-websearch-cited-compat.js
+.config/opencode/tui.json
+.config/opencode/opencode-quota/quota-toast.json
+.config/opencode/profiles
+.config/opencode/profiles/**
+{{ else }}
+.config/opencode/agent/agent-engineer.md
+.config/opencode/agent/special-builder.md
+.config/opencode/skill
+.config/opencode/skill/**
+.config/opencode/macos-v2
+.config/opencode/macos-v2/**
+.config/opencode/opencode-quota/settings.jsonc
+{{ end }}

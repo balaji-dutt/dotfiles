@@ -14,10 +14,14 @@ import unittest
 from pathlib import Path
 
 from tests.support.powershell import POWERSHELL_AUDIT_IMAGE, require_fixture_powershell
+from tests.support.fixtures import load_script_module
 
 
 ROOT = Path(__file__).resolve().parents[1]
 LOAD_JSON = runpy.run_path(str(ROOT / 'assets/check-ai-tooling.py'))['load_json']
+CURRENT_SOURCE = load_script_module(
+    ROOT / 'assets/check-opencode-v2-preparation.py', '_policy_current_v1_source',
+)
 CONTAINER = 'private_Documents/development/container-dotfiles/devcontainers/gitlab.com/servers-homelab/homelab-IaC'
 MISE = 'configs/mise_wsl2.toml'
 NPM = f'{CONTAINER}/configs/npm_packages.txt'
@@ -53,6 +57,9 @@ class OpenCodePolicyTests(unittest.TestCase):
         self.config = json.loads(re.sub(r'^\s*//.*$', '', text, flags=re.M))
 
     def extract(self, file_name):
+        if file_name == 'private_dot_config/opencode/opencode.jsonc':
+            CURRENT_SOURCE.current_v1_source(ROOT, file_name)
+            file_name = 'configs/opencode-v2/macos-deployment/v1/opencode.jsonc.source'
         dependencies = []
         for manager in self.config['customManagers']:
             if not any(re.search(pattern[1:-1], file_name)
@@ -119,7 +126,7 @@ class OpenCodePolicyTests(unittest.TestCase):
         )
         for file_name in runtime_files:
             with self.subTest(file_name=file_name):
-                config = LOAD_JSON(ROOT / file_name, jsonc=file_name.endswith('.jsonc'))
+                config = CURRENT_SOURCE.decode_document(CURRENT_SOURCE.current_v1_source(ROOT, file_name))
                 self.assertEqual(config['plugin'].count('@slkiser/opencode-quota@4'), 1)
                 self.assertFalse(any(dep['depName'] == '@slkiser/opencode-quota'
                                      for dep, _ in self.extract(file_name)))
@@ -140,6 +147,44 @@ class OpenCodePolicyTests(unittest.TestCase):
                 policy = self.effective_policy('@slkiser/opencode-quota', sentinel, update)
                 self.assertEqual(policy['allowedVersions'], '>=4.0.0 <5.0.0')
 
+    def test_relocated_v1_source_has_exact_update_and_ai_tooling_coverage(self):
+        source = 'configs/opencode-v2/macos-deployment/v1/opencode.jsonc.source'
+        managers = [*self.config['customManagers'], self.config['npm']]
+
+        def selected(name):
+            return [manager for manager in managers if any(
+                re.search(pattern[1:-1], name) for pattern in manager['managerFilePatterns'])]
+
+        matching = selected(source)
+        self.assertEqual(len(matching), 1)
+        self.assertEqual(matching[0]['datasourceTemplate'], 'npm')
+        self.assertEqual(selected('private_dot_config/opencode/opencode.jsonc'), [])
+        self.assertEqual(selected('private_dot_config/opencode/opencode.jsonc.tmpl'), [])
+        for file_path in (ROOT / 'configs/opencode-v2').rglob('*'):
+            if file_path.is_file():
+                relative = file_path.relative_to(ROOT).as_posix()
+                if relative != source:
+                    with self.subTest(relative=relative):
+                        self.assertEqual(selected(relative), [])
+        for name in (source + '.next', source.replace('/v1/', '/v1/nested/'),
+                     source.replace('macos-deployment', 'macos-deployment-next')):
+            self.assertEqual(selected(name), [])
+        for update in ('patch', 'minor', 'major'):
+            policy = self.effective_policy('@tarquinen/opencode-dcp', source, update)
+            self.assertEqual(policy['groupName'], 'opencode dcp')
+            self.assertEqual(policy['allowedVersions'], '!/^3\\.1\\.14$/')
+            self.assertFalse(policy['automerge'])
+            if update == 'patch':
+                self.assertIsNone(policy['minimumReleaseAge'])
+        support = LOAD_JSON(ROOT / 'configs/ai-tooling-support.json')
+        patterns = [pattern for item in support['sources'] if item['format'] == 'opencode-jsonc'
+                    for pattern in item['patterns']]
+        self.assertIn(source, patterns)
+        covered = {file_path.relative_to(ROOT).as_posix()
+                   for pattern in patterns for file_path in ROOT.glob(pattern)}
+        self.assertEqual({name for name in covered if name.startswith('configs/opencode-v2/')},
+                         {source})
+
     def test_unrelated_policies_and_self_update_remain_intact(self):
         self.assertEqual(self.config['minimumReleaseAge'], '7 days')
         self.assertEqual(self.effective_policy('@beads/bd', NPM, 'patch')['minimumReleaseAge'], '14 days')
@@ -148,7 +193,8 @@ class OpenCodePolicyTests(unittest.TestCase):
             'private_dot_config/opencode/opencode.jsonc',
             'private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/opencode.jsonc',
         ):
-            self.assertRegex((ROOT / file_name).read_text(encoding='utf-8'), r'"autoupdate"\s*:\s*false')
+            self.assertRegex(CURRENT_SOURCE.current_v1_source(ROOT, file_name).decode('utf-8'),
+                             r'"autoupdate"\s*:\s*false')
 
     def test_sol_agents_have_no_temperature_setting(self):
         for file_name in (
@@ -156,7 +202,7 @@ class OpenCodePolicyTests(unittest.TestCase):
             'private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/opencode.jsonc',
         ):
             with self.subTest(file_name=file_name):
-                config = LOAD_JSON(ROOT / file_name, jsonc=True)
+                config = CURRENT_SOURCE.decode_document(CURRENT_SOURCE.current_v1_source(ROOT, file_name))
                 self.assert_sol_agent_policy(config, file_name)
                 synthetic = dict(config, agent=dict(config['agent'], **{
                     'future-sol': {'model': 'openai/gpt-6.1-sol', 'temperature': 0.2},
@@ -213,12 +259,13 @@ class OpenCodePolicyTests(unittest.TestCase):
             'private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/opencode.jsonc',
         ):
             with self.subTest(file_name=file_name):
-                global_config = LOAD_JSON(ROOT / file_name, jsonc=True)
+                global_config = CURRENT_SOURCE.decode_document(CURRENT_SOURCE.current_v1_source(ROOT, file_name))
                 self.assert_sol_agent_policy(global_config, file_name)
                 self.assert_plan_trial_policy(global_config, project_config)
 
     def test_plan_trial_policy_rejects_drift(self):
-        global_config = LOAD_JSON(ROOT / 'private_dot_config/opencode/opencode.jsonc', jsonc=True)
+        global_config = CURRENT_SOURCE.decode_document(CURRENT_SOURCE.current_v1_source(
+            ROOT, 'private_dot_config/opencode/opencode.jsonc'))
         project_config = LOAD_JSON(ROOT / '.opencode/opencode.jsonc', jsonc=True)
         self.assert_plan_trial_policy(global_config, project_config)
         mutations = (

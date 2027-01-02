@@ -188,6 +188,10 @@ dispatch details intentionally follow the host platform:
 - For otherwise repo-only paths, the POSIX entrypoint syntax-checks PowerShell
   files. The PowerShell entrypoint also syntax-checks shell files because it is
   the native-Windows audit path.
+- The PowerShell entrypoint renders repo-only shell templates before Bash
+  syntax checking and ShellCheck. Chezmoi writes the owned render file directly,
+  preserving its bytes and keeping diagnostics out of the script. The audit
+  never executes the render and removes its temporary directory afterward.
 - Missing required parsers fail in both entrypoints. Missing advisory validators
   emit `INFO:` and write details beneath `CZ_AUDIT_LOGDIR` unless strict mode is
   enabled.

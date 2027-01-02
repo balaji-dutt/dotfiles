@@ -425,6 +425,29 @@ LOADING_ROOTS = (".opencode", ".claude", ".agents", *OPENCODE_ROOTS,
 DISCOVERY_CHILDREN = {"agent", "agents", "skill", "skills", "command", "commands", "plugin", "plugins", "prompts"}
 MIRRORS = "configs/devcontainer-sync.jsonc"
 MANDATORY_CONFIGS = (".opencode/opencode.jsonc", *(f"{name}/opencode.jsonc" for name in OPENCODE_ROOTS))
+MAC_DEPLOYMENT = f"{AREA}/macos-deployment"
+CURRENT_V1_WRAPPERS = {
+    "private_dot_config/opencode/opencode.jsonc": ("server.jsonc.tmpl.source", "includeTemplate", " ."),
+    "private_dot_config/opencode/opencode-profile.sh": ("profile.sh.source", "include", ""),
+}
+
+
+def current_v1_source(root: Path, name: str) -> bytes:
+    template = name + ".tmpl"
+    if name not in CURRENT_V1_WRAPPERS or not os.path.lexists(root / template):
+        return read_bytes(root, name)
+    require(not os.path.lexists(root / name), "ambiguous raw and templated current source")
+    selected, directive, arguments = CURRENT_V1_WRAPPERS[name]
+    capture = f"{MAC_DEPLOYMENT}/v1/{PurePosixPath(name).name}.source"
+    expected = (
+        '{{- if and (eq .chezmoi.os "darwin") (get . "opencode_macos_v2" | default false) -}}\n'
+        f'{{{{- {directive} "{MAC_DEPLOYMENT}/{selected}"{arguments} -}}}}\n'
+        '{{- else -}}\n'
+        f'{{{{- include "{capture}" -}}}}\n'
+        '{{- end -}}\n'
+    ).encode()
+    require(read_bytes(root, template) == expected, "unverified current source selection wrapper")
+    return read_bytes(root, capture)
 
 
 def active_loading_path(name: str) -> bool:
@@ -462,7 +485,7 @@ def historical_preparation_files(root: Path) -> set[str]:
         require(entry.name.casefold() not in aliases, f"case-alias collision: {name}")
         aliases.add(entry.name.casefold())
         entry = safe_path(root, name)
-        if entry.name == "macos-2.4.5":
+        if entry.name in {"macos-2.4.5", "macos-deployment"}:
             require(entry.is_dir(), f"not a directory: {name}")
         elif entry.is_dir():
             require(entry.name in {"source", "prepared"}, "missing, extra or stale preparation files")
@@ -543,10 +566,17 @@ def current_config_names(root: Path, visible: set[str]) -> list[str]:
                 if profile.is_dir():
                     candidates.update(f"{prefix}/profiles/{profile.name}/opencode.{suffix}" for suffix in ("json", "jsonc"))
     for name in candidates:
-        require(not os.path.lexists(root / (name + ".tmpl")), "unverified loader configuration template")
-    require(all(os.path.lexists(root / name) for name in MANDATORY_CONFIGS), "missing mandatory loading configuration")
-    present = sorted(name for name in candidates if os.path.lexists(root / name))
-    require(all(public_name(name) and name in visible for name in present), "unverified non-public loading configuration")
+        if os.path.lexists(root / (name + ".tmpl")):
+            require(name in CURRENT_V1_WRAPPERS, "unverified loader configuration template")
+            current_v1_source(root, name)
+            capture = f"{MAC_DEPLOYMENT}/v1/{PurePosixPath(name).name}.source"
+            require(name + ".tmpl" in visible and capture in visible,
+                    "unverified non-public loading configuration")
+    present = sorted(name for name in candidates if os.path.lexists(root / name)
+                     or (name in CURRENT_V1_WRAPPERS and os.path.lexists(root / (name + ".tmpl"))))
+    require(set(MANDATORY_CONFIGS) <= set(present), "missing mandatory loading configuration")
+    require(all(public_name(name) and (name in visible or name + ".tmpl" in visible) for name in present),
+            "unverified non-public loading configuration")
     return present
 
 
@@ -563,7 +593,7 @@ def reject_unknown_aliases(root: Path, name: str) -> None:
 
 
 def verify_loading_config(root: Path, name: str, context: TrustedContext, visible: set[str]) -> None:
-    config = decode_document(read_bytes(root, name))
+    config = decode_document(current_v1_source(root, name))
 
     def inspect(value: str, *, directory: bool = False, instruction: bool = False) -> None:
         project = name in {"opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"}
@@ -684,11 +714,13 @@ def verify_mirrors(root: Path, visible: set[str], context: TrustedContext) -> No
 def verify_current_loading(root: Path, context: TrustedContext) -> dict:
     visible = {name.decode() for name in git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z").split(b"\0") if name}
     names = current_config_names(root, visible)
+    visible -= {name for name in names if name in CURRENT_V1_WRAPPERS
+                and not os.path.lexists(root / name)}
     aliases = verify_aliases(root, visible, context)
     for name in names:
         verify_loading_config(root, name, context, visible)
     verify_mirrors(root, visible, context)
-    return {"configurations": len(names), "aliases": aliases, "scope": "bounded public declarations; external content and plugin code not qualified"}
+    return {"configurations": len(names), "aliases": aliases, "scope": "bounded default-v1 public declarations; selected Mac deployment, external content and plugin code not qualified"}
 
 
 def verify_preservation(root: Path, context: TrustedContext) -> None:

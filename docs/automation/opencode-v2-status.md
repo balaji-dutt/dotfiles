@@ -1,48 +1,115 @@
 # OpenCode v2 plugin migration status
 
-## macOS-first readiness packet: not ready for cutover
+## Current shared-source staging: not ready for cutover
 
-**dots-366p** records an inactive macOS-native packet at reference **2.4.5**
-and upstream DCP **3.2.2**. The [Mac readiness runbook](opencode-v2-macos-cutover.md)
-captures committed inputs, proposed exact plugin/client versions, retained public
-v2/v1 archives and the required operational decisions. No runnable aggregate is
-emitted. The exact inactive specialist intake closes the selected bundle-content,
-model-mapping and source-layout gaps: two unchanged native bases plus six whole
-skill bundles (22 files) from owner `2b25ddf1fab5d056a6819af59d8ec5176b9cc90a`.
-All ten approved model/variant choices and the declared default document stream
-are source-qualified with offline composition evidence. Native live Promptfoo
-remains unavailable, not missing content. Owner 15 blocked rows/aggregate and
-historical input packets stay frozen. Runtime policy/account/catalog, composed
-profiles, AT/HL prerequisites, source
-landing and full package/state recovery remain unresolved. OpenCode **1.19.6
-remains active and Homebrew-pinned** on the observed Mac. See the runbook's
-[consumer intake boundary](opencode-v2-macos-cutover.md#consumer-intake-and-source-qualification)
-for exact artifacts, choices and checks.
+**dots-366p** follows the approved shared-source revision. The
+[Mac handoff](opencode-v2-macos-cutover.md) replaces persistent Mac-private project
+patches and root enrollment with independently reviewed/approved DF, AT and HL
+source publication. These remain inactive proposals: no checkout publication
+before the final v1 staging session and relevant v1 clients exit. Each repo retains
+its own publication approval. Normal launches have no operator, receipt,
+`active.json` dependence, enrollment or project writes. The helper is one-time
+source/maintenance/recovery tooling.
 
-That preparation reference remains immutable. The approved operator handoff
-will freeze the official stable Homebrew v2 recipe at cutover, rather than
-silently use the reference version as the installation target.
+Integration checkpoint **711f9102** is committed; no reviewed/landed identity is
+recorded for the helper/global/shared-source staging increment, and no durable
+sealed handoff is established. Private proposal captures are temporary
+construction evidence, not a ready handoff. A future source-ready/not-ready packet
+must name exact prerequisites separately from environment acceptance.
 
-The dotfiles real-dependency enabled review-loop fixture passed on the
-integrated source: **ten consumer tests passed, no skips**. The historical
-CC Safety Net blocker is resolved and the temporary exception removed. Normal
-isolation preserves only the explicit prepared-package input; ordinary suites
-without it still report the enabled case as unverified. Homelab's reported
-fixture gap is carried forward as directed, not claimed passed. See the
+The selector is default-off and Darwin-only. OpenCode **1.19.6 remains active and
+Homebrew-pinned** on the observed Mac. Mac maintenance goes first, other
+installations sequentially; normal use stays paused until rollout completes or
+the user explicitly revises scope/pause. New worktrees inherit migrated commits;
+old branches require normal incorporation. Ignored review-loop `node_modules`
+still require per-checkout preparation; the authoritative offline frozen
+dependency contract is in the [Mac handoff](opencode-v2-macos-cutover.md#explicit-per-checkout-dependency-preparation).
+
+The public artifacts in `configs/opencode-v2/macos-deployment/` describe the
+61-target deployment closure, four dependency-free native compatibility packages
+plus required resolver/support closure, exact `global-retirements.json` and
+deployed two-specialist map/options. The **22 owner payloads are unchanged**.
+`.chezmoiremove` remains its original raw 56 lines: ignoring a target suppresses
+removal. Exact one-time helper action, not `.chezmoiremove`, retires migration files.
+
+AT's private retain-and-compose proposal retains the existing ordered skills
+prefix including `./skills`, then exactly six individual native bundle paths;
+generated consumers, ledger, canonical and Claude bytes remain untouched. It adds
+only a short repo-owned vocabulary instruction. AT local review/publication and
+actual native winning definitions/skill loading remain gates. DF/HL proposals
+likewise make no checkout edits. No generator/ledger programme is reopened.
+
+Official stable Homebrew v2 at freeze remains selected, **no custom tap**. Current
+source qualification is **2.7.0**; exact release/recipe/archive identities and
+operator recheck requirements are authoritative in the
+[Mac handoff](opencode-v2-macos-cutover.md#future-package-state-and-source-recovery-boundary).
+Archive bytes are not verified for this selection.
+Historical **2.4.5** owner/reference packets and retained archives stay immutable,
+including owner 15 blocked rows/withheld aggregate. Native-live Promptfoo remains
+unavailable without fallback.
+
+Initial plugin pins are DCP **3.2.2**, quota **6.3.0**, Plannotator plugin/CLI
+**0.29.20**, CC Safety Net **2.12.7**, EnvSitter **0.1.1**, notifier **1.3.3**.
+Private `cli.json` is merged with preferences retained and targeted
+`-opencode.notifications`, no wildcard. Quota's exact three providers and all-row
+expanded sidebar, existing Mac notifier/AoE ownership, native Claude route and
+OpenAI login→configured Anthropic-key search/models remain selected. Actual
+browser/headless reconciliation is operator work; no credentials read.
+Seven retirements remain future publication/deployment actions; DCP is retained.
+
+### Evidence for this staging increment
+
+Root-run source and repository checks for this increment are recorded below.
+They establish source/synthetic evidence, not native-host, account, provider,
+package-recovery or actual deployment acceptance.
+
+| Evidence | Observed result / limit |
+| --- | --- |
+| Current local fast suite (root-run) | 52 PASS, three platform skips, zero failures; explicit prepared input supplied for the DF enabled consumer fixture |
+| Focused managed / operator / provenance checks (root-run) | 25 managed-deployment, 58 operator, 20 Plannotator and 304 native-source/provenance checks passed; fixtures and stubs only |
+| DF enabled review-loop consumer (root-run integrated-source result) | 10 PASS, no skips, with real frozen dependencies and actual DF policy; not live native-host evidence |
+| Original CC Safety Net preparation blocker (historical consumer evidence, root-reported) | Released fix in 2.12.7; operator removed the temporary exception and independent readback confirmed protections enabled; not a fresh guard-state check |
+| HL enabled fixture (existing handback, root-reported) | UNVERIFIED; user accepted carry/proceed-as-is, not PASS; no fresh-owner-session prerequisite |
+| Populated disposable-home forward/inverse | PASS: real one-time `global_retirements` plus scripts-excluded chezmoi apply; 29 legacy forward retirements, 25 native inverse retirements; unmanaged siblings preserved; not real home |
+| Scoped source reviews, local changed-path audits and doctor | PASS; source and dry-run evidence only, without applying configuration or executing maintenance |
+| Managed WSL peers (root-run) | `wsl2-debian` and `wsl2-ubuntu`: audit exit 0, fast exit 0; each fast suite reports 52 PASS, three platform skips, zero failures |
+| Managed Windows peer (root-run) | Audit exit 0, fast exit 0; 40 PASS, 15 platform skips, zero failures. POSIX Mac operator suites and unavailable symlink/native-flag behavior are not qualified by this result |
+| Original full integration peer audit failures | Historical reported failures retained; not new source-test results |
+| Actual cold backup, supported exact-v1 recovery/working dependencies, package transition, native acceptance | Not performed; fresh operator approval required |
+
+Real pre-overlay sampling baseline and committed-final restoration/post-capture
+remain maintenance-only acceptance gates through owned foreground serve/API.
+Keep per-agent models/variants, named-only Claude temperature removal, project-only
+non-Claude sampling, restricted execute/API/direct fallback and DF/AT depth 1,
+HL depth 2. Do not fabricate variants or duplicate reasoning settings. Native
+enforcement, account/catalog support and winning definitions remain **UNVERIFIED**;
+these are source-backed contracts only. The Mac handoff owns the sole maintenance,
+retirement and recovery contract. Native standalone webfetch is not restored by
+direct fallback; no concrete required
+workflow loss was found. Report actual required loss before broadening permissions.
+Source recovery, actual cold private-state/sidecar backup and exact-v1 working
+recovery remain unperformed prerequisites under that handoff. The user accepted
+that restored v1 omits later v2 sessions. No operational readiness, WIP cleanup or
+issue closure follows from source tests.
+
+The attributed review-loop observations above are documented in the
 [consumer evidence record](opencode-v2-review-loop-adoption.md#current-consumer-evidence).
+Ordinary suites without the explicit prepared input still report enabled wiring
+as unverified; they do not reconfirm the separately observed enabled PASS.
 
 The planned route is first-party Claude Agent, not ex-machina/auth-choice; cited
 search uses OpenAI login then a configured Anthropic API key. Seven retirements
 remain future cutover actions. The older sidecar/proof records below describe
 retained historical evidence, not the chosen Mac activation instructions.
 
-## Delivered: inactive compatibility assets
+## Retained compatibility delivery evidence
 
 The [compatibility bundle](../../private_dot_config/opencode/compat/USAGE.md)
 contains auth named-tool-choice and DCP output sidecars, plus identity,
 live-evidence attestation, cited-search and permission-capture adapters, with
-exact container mirrors and focused offline packaging and materialization tests.
-They are outside plugin autodiscovery and remain unregistered. Dependency
+container mirrors and focused offline packaging and materialization tests.
+They are outside plugin autodiscovery. The default-off Mac source selection now
+registers the four native packages; it has not been deployed. Dependency
 provisioning is explicit; apply, startup and container lifecycle do not install
 the auth dependency or activate any adapter.
 
@@ -74,10 +141,11 @@ approval mechanism.
 
 ## Delivered offline: identity and live-evidence attestation
 
-**dots-cucg** packages three disabled, unregistered v2 adapters. They do
+**dots-cucg** originally delivered three disabled, unregistered v2 adapters. They do
 not replace active v1 entrypoints, upstream registrations or commit wrappers.
 Eligibility uses major versions and required capabilities, not exact patches.
-The new adapters have not been qualified in an actual OpenCode host.
+The adapters have not been qualified in an actual OpenCode host. Their default-off
+Mac source registrations do not constitute deployment or native acceptance.
 
 The identity adapter adds request-local agent identity and preserves built-in
 model identity. **Full-history `agent_attribution` remains blocked and is not
@@ -118,8 +186,9 @@ See the [point-time contract and bounds](../git-agent-attestation.md#v2-point-ti
 Offline synthetic ordinary, Claude Agent and generated-definition fixtures reach
 actual adjacent trailers through the unmodified commit wrapper in disposable Git.
 They cover source changes, retries, concurrency, resource accounting and lifecycle
-failures, not native-host/provider/OAuth behavior. The package stays unregistered,
-default-disabled and unapplied; active v1 is unchanged. Workspace ancestry,
+failures, not native-host/provider/OAuth behavior. Default options remain disabled
+and unapplied; the default-off Mac source selection explicitly enables the package.
+Active v1 is unchanged. Workspace ancestry,
 PowerShell handoff, new v2 receipts and full-history attribution remain separate
 gated work. This increment does not close prior `dots-u9ak`, `dots-cucg` or
 `dots-4qc` work.
@@ -149,13 +218,13 @@ after an explicit refresh acknowledgement in options. Cancelling search cannot
 abort that host-owned refresh, but prevents request/fallback continuation.
 
 These are implementation and fixture states, **not actual-host or live-search
-qualification**. The inactive example's Anthropic key is not a replacement for
-the existing OAuth path. Restoring the approved provider/auth behavior remains
-an activation gate; no provider downgrade or production switch is authorized.
+qualification**. The older example is not the selected Mac registration. Current
+Mac source selects OpenAI login then the configured Anthropic API key, with actual
+browser/headless reconciliation still required. No production switch is authorized.
 
 ## Prepared offline: opt-in permission capture
 
-**dots-u9ak** adds a disabled, unregistered, dependency-free native-v2 recorder.
+**dots-u9ak** originally delivered a disabled, unregistered, dependency-free native-v2 recorder.
 The active v1 recorder and its tests, permission-review skill and policies are
 unchanged. Recording needs both package enablement and an explicit start from
 the executing session; it is not enabled by an environment variable.
@@ -213,8 +282,8 @@ its dependency-upkeep process are no longer planned for v2 cutover. Existing
 inactive auth assets are retained; this does not remove the active v1 bridge or
 authorize a provider/configuration switch.
 
-The first-party Claude choice and the seven approved retirements
-remain separate future cutover decisions; this integration executes none of them.
+The first-party Claude choice and seven retirements are approved selections;
+their execution remains at the future publication/deployment boundary.
 An overall migration guide is still deferred until those workstreams are ready.
 
 Other plugin and repository-specific review-loop work, focused-session

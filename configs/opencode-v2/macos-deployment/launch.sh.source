@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+
+_opencode_macos_v2_environment() {
+  local overlay pin_file pin_value
+  case "${OPENCODE_PROFILES:-${OPENCODE_PROFILE:-defaults}}" in
+    defaults|chatgpt|"") ;;
+    *) printf '%s\n' 'OpenCode macOS v2 supports only the default profile.' >&2; return 1 ;;
+  esac
+  overlay="$HOME/.config/opencode/macos-v2/host-effective-agents.jsonc"
+  if [ -n "${OPENCODE_CONFIG:-}" ] && [ "$OPENCODE_CONFIG" != "$overlay" ]; then
+    printf '%s\n' 'Conflicting OPENCODE_CONFIG; preserve it and reconcile the host overlay.' >&2
+    return 1
+  fi
+  if [ -n "${OPENCODE_CONFIG_DIR:-}" ]; then
+    printf '%s\n' 'OPENCODE_CONFIG_DIR must be unset for the native default profile.' >&2
+    return 1
+  fi
+  [ -r "$overlay" ] || { printf '%s\n' 'Missing macOS v2 host overlay.' >&2; return 1; }
+  pin_file="$HOME/.config/dotfiles/versions/plannotator"
+  [ -f "$pin_file" ] && [ -r "$pin_file" ] || { printf '%s\n' 'Missing selected Plannotator pin.' >&2; return 1; }
+  pin_value="$(< "$pin_file")"
+  while [[ "$pin_value" == [[:space:]]* ]]; do pin_value="${pin_value#?}"; done
+  while [[ "$pin_value" == *[[:space:]] ]]; do pin_value="${pin_value%?}"; done
+  [[ "$pin_value" == '{{ (include "configs/opencode-v2/macos-deployment/release.json" | fromJson).plannotatorCLI }}' ]] || { printf '%s\n' 'Plannotator pin differs from selected CLI version.' >&2; return 1; }
+  export OPENCODE_CONFIG="$overlay"
+  export PLANNOTATOR_PIN_VERSION='{{ (include "configs/opencode-v2/macos-deployment/release.json" | fromJson).plannotatorCLI }}'
+  export OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1
+  export OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1
+  unset OPENCODE_CONFIG_DIR ANTHROPIC_SYSTEM_PROMPT_PATH
+}
+
+_opencode_macos_v2_binary() {
+  if [ -n "${OPENCODE_BIN:-}" ]; then
+    printf '%s\n' "$OPENCODE_BIN"
+  elif [ -n "${ZSH_VERSION:-}" ]; then
+    whence -p opencode
+  else
+    type -P opencode
+  fi
+}

@@ -1,0 +1,56 @@
+# Stale Claude Code user artifacts removed from dotfiles management.
+.claude/commands/sc
+.claude/commands/todo.md
+.claude/commit-docs.sh
+
+# Stale OpenCode GitHub Copilot profile artifacts removed from management.
+.config/opencode/profiles/copilot/opencode.jsonc
+.config/opencode/profiles/copilot
+.config/opencode/runtime/copilot
+Documents/development/container-dotfiles/dotfiles/.config/opencode/profiles/copilot/opencode.jsonc
+Documents/development/container-dotfiles/dotfiles/.config/opencode/profiles/copilot
+
+# Retired OpenCode bridge compatibility shim.
+.config/opencode/plugins/opencode-claude-bridge-compat.js
+Documents/development/container-dotfiles/dotfiles/.config/opencode/plugins/opencode-claude-bridge-compat.js
+
+# Retired snip binary previously installed by WSL provisioning.
+.local/bin/snip
+
+# Retired homelab workspace OpenCode TUI override.
+Documents/development/container-dotfiles/dotfiles/assets/workspace-templates/homelab-IaC/.opencode/tui.json
+
+# Retired Emacs/Doom managed directories.
+.emacs.d
+.config/emacs
+.config/doom
+
+# Retired tmux config. AoE styles the status bar itself and nothing consumes
+# set-titles; leaving the file behind would opt AoE's "auto" settings back out.
+# Only the file is listed, not the .config/tmux directory. This entry re-runs on
+# every apply, so a future hand-rolled tmux.conf gets deleted too - drop this
+# line first if you ever want one, and re-check AoE's "auto" settings.
+.config/tmux/tmux.conf
+
+# Retired Claude Code unslop command wrappers. Each name also exists as a skill
+# under .claude/skills/, and Claude Code lists skills and commands in one slash
+# menu, so a wrapper of the same name shows up as a duplicate entry. The three
+# mode commands (unslop-full, unslop-subtle, unslop-voice-match) have no
+# matching skill directory and must stay out of this list, so these stay as
+# explicit paths - a .claude/commands/unslop*.md glob would delete them too.
+# Every entry re-runs on each apply; to bring a same-named wrapper back, delete
+# its line here first.
+.claude/commands/unslop.md
+.claude/commands/unslop-commit.md
+.claude/commands/unslop-file.md
+.claude/commands/unslop-file-voice.md
+.claude/commands/unslop-help.md
+.claude/commands/unslop-reasoning.md
+.claude/commands/unslop-review.md
+Documents/development/container-dotfiles/dotfiles/.claude/commands/unslop.md
+Documents/development/container-dotfiles/dotfiles/.claude/commands/unslop-commit.md
+Documents/development/container-dotfiles/dotfiles/.claude/commands/unslop-file.md
+Documents/development/container-dotfiles/dotfiles/.claude/commands/unslop-file-voice.md
+Documents/development/container-dotfiles/dotfiles/.claude/commands/unslop-help.md
+Documents/development/container-dotfiles/dotfiles/.claude/commands/unslop-reasoning.md
+Documents/development/container-dotfiles/dotfiles/.claude/commands/unslop-review.md

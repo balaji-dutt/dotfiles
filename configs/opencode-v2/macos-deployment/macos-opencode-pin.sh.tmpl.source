@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+formula='{{ (include "configs/opencode-v2/macos-deployment/release.json" | fromJson).formula }}'
+formula_name='{{ (include "configs/opencode-v2/macos-deployment/release.json" | fromJson).formulaName }}'
+version='{{ (include "configs/opencode-v2/macos-deployment/release.json" | fromJson).version }}'
+brew_bin=$(type -P brew || true)
+[[ -n "$brew_bin" ]] || fail 'Homebrew is required for the selected OpenCode hold'
+installed=$("$brew_bin" list --versions "$formula") || fail 'Cannot query selected OpenCode installation'
+[[ "$installed" == "$formula_name $version" ]] || fail "Expected selected OpenCode $version; found: $installed"
+prefix=$("$brew_bin" --prefix "$formula") || fail 'Cannot resolve selected OpenCode prefix'
+expected="$prefix/bin/opencode"
+[[ -x "$expected" ]] || fail "Missing selected executable: $expected"
+executables=$(type -ap opencode) || fail 'OpenCode is missing from PATH'
+while IFS= read -r executable; do
+  [[ "$executable" -ef "$expected" ]] || fail "OpenCode PATH conflict: $executable is not $expected"
+done <<< "$executables"
+actual=$("$expected" --version) || fail 'Cannot query selected executable version'
+[[ "$actual" == "$version" ]] || fail "Selected executable reports $actual; expected $version"
+pins=$("$brew_bin" list --pinned) || fail 'Cannot query Homebrew pins'
+if ! [[ $'\n'"$pins"$'\n' == *$'\n'"$formula_name"$'\n'* ]]; then
+  "$brew_bin" pin "$formula" || fail 'Cannot pin selected OpenCode'
+fi
+pins=$("$brew_bin" list --pinned) || fail 'Cannot verify selected pin'
+[[ $'\n'"$pins"$'\n' == *$'\n'"$formula_name"$'\n'* ]] || fail 'Selected OpenCode hold was not established'
+current=$("$brew_bin" list --versions "$formula") || fail 'Cannot verify selected installation'
+[[ "$current" == "$installed" ]] || fail 'OpenCode changed during pinning'
+printf 'INFO: Homebrew OpenCode %s is held; upgrades remain manual.\n' "$version"

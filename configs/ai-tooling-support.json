@@ -7,6 +7,7 @@
       "format": "opencode-jsonc",
       "patterns": [
         ".opencode/opencode.jsonc",
+        "configs/opencode-v2/macos-deployment/v1/opencode.jsonc.source",
         "private_dot_config/opencode/**/opencode.jsonc",
         "private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/**/opencode.jsonc"
       ]

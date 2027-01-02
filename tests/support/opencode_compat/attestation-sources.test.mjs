@@ -170,6 +170,21 @@ test('prepared-source options do not change unrelated handwritten provenance or 
   assert.equal(f.traces.flat().some(query => query.path.includes('source-map.json')), false);
 });
 
+test('raw legacy plan-reviewer reasoningEffort preserves body and raw-file lineage', async t => {
+  const raw = await fs.readFile(new URL('../../../private_dot_config/opencode/agents/plan-reviewer.md', import.meta.url), 'utf8');
+  const f = await fixture(t);
+  f.state.agentID = 'plan-reviewer';
+  f.state.system = raw.slice(raw.indexOf('\n---\n') + 5).trim();
+  assert.equal(markdownBody(raw), f.state.system);
+  await f.managed('agents/plan-reviewer.md', raw);
+  assert.deepEqual(await f.resolver().resolve('plan-reviewer'), {
+    sourceDefinition: 'private_dot_config/opencode/agents/plan-reviewer.md', sourceDigest: hash(raw),
+  });
+  for (const value of ['', 'unsupported', '{value: high}', '[high]', '&effort high', 'high\nreasoningEffort: high', '\n  value: high']) {
+    assert.equal(markdownBody(raw.replace('reasoningEffort: high', `reasoningEffort: ${value}`)), undefined);
+  }
+});
+
 test('source-root symlink alias preserves relative ownership', async t => {
   const f = await fixture(t);
   if (!await directorySymlinkAvailable(t, f.temporary)) return;

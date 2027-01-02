@@ -251,6 +251,59 @@ class SyncToolingTests(unittest.TestCase):
         self.assertIn("Manifest $schema must be", invalid.stderr)
         self.assertFalse((self.root / "target with spaces").exists())
 
+    def test_mac_selection_exclusions_preserve_container_v1_and_shared_assets(self) -> None:
+        script = self.copy_asset("sync-devcontainer-assets.sh")
+        raw = (REPO_ROOT / "configs/devcontainer-sync.jsonc").read_text(encoding="utf-8")
+        manifest = json.loads("\n".join(line for line in raw.splitlines()
+                                        if not line.lstrip().startswith("//")))
+        spec = next(item for item in manifest["shared"]["mirrors"]
+                    if item["name"] == "opencode-user-config")
+        self.assertTrue(spec["cleanup_managed"])
+        exclusions = {"opencode.jsonc.tmpl", "opencode-profile.sh.tmpl", "agent/**", "skill/**",
+                      "macos-v2/**", "opencode-quota/settings.jsonc.tmpl"}
+        self.assertTrue(exclusions <= set(spec["exclude"]))
+        fixture_manifest = self.root / "configs/devcontainer-sync.jsonc"
+        fixture_manifest.parent.mkdir(parents=True)
+        fixture_manifest.write_text(json.dumps({
+            "$schema": manifest["$schema"], "schema_version": manifest["schema_version"],
+            "shared": {"mirrors": [spec]},
+        }), encoding="utf-8")
+        source, target = self.root / spec["source_root"], self.root / spec["target_root"]
+        mac_only = ("opencode.jsonc.tmpl", "opencode-profile.sh.tmpl",
+                    "agent/agent-engineer.md.tmpl", "skill/prompt-engineer/SKILL.md.tmpl",
+                    "macos-v2/launch.sh.tmpl", "macos-v2/host-effective-agents.jsonc.tmpl",
+                    "opencode-quota/settings.jsonc.tmpl")
+        v1_files = {"opencode.jsonc": b"container v1 configuration\n",
+                    "opencode-profile.sh": b"container v1 profile\n",
+                    "profiles/defaults/opencode.jsonc": b"container v1 default profile\n"}
+        shared_files = {"agents/worker.md": b"shared agent\n", "skills/review/SKILL.md": b"shared skill\n",
+                        "attestation/approvals.mjs": b"shared approvals\n",
+                        "attestation/shared/records.mjs": b"shared records\n",
+                        "opencode-quota/quota-toast.json": b"shared quota preferences\n"}
+        for relative, payload in v1_files.items():
+            destination = target / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(payload)
+        for relative in (*mac_only, *v1_files):
+            destination = source / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(b"host-only must not copy\n")
+        for relative, payload in shared_files.items():
+            destination = source / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(payload)
+        stale = target / "agents/stale.md"
+        stale.parent.mkdir(parents=True)
+        stale.write_bytes(b"stale managed asset\n")
+        for _ in range(2):
+            result = self.run_bash(script)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for relative in mac_only:
+                self.assertFalse((target / relative).exists(), relative)
+            for relative, payload in (v1_files | shared_files).items():
+                self.assertEqual((target / relative).read_bytes(), payload, relative)
+            self.assertFalse(stale.exists())
+
     def test_sync_all_sequences_steps_and_stops_after_sync_failure(self) -> None:
         workflow = self.copy_asset("sync-devcontainer-all.sh")
         log = self.fixture.root / "sequence.log"

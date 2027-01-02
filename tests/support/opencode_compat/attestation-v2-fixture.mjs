@@ -96,9 +96,42 @@ export function subscriptionContext() {
 export const shellQuote = value => `'${value.replaceAll("'", "'\\''")}'`;
 
 export const preparedBoundary = 'configs/opencode-v2/macos-2.4.5/specialist-intake/';
+export const deployedBoundary = 'configs/opencode-v2/macos-deployment/';
 
 export async function preparedOptionsArtifact() {
   return JSON.parse(await fs.readFile(new URL('../../../' + preparedBoundary + 'overlays/attestation-options.jsonc.source', import.meta.url), 'utf8'));
+}
+
+export async function deployedOptionsArtifact() {
+  return JSON.parse(await fs.readFile(new URL('../../../' + deployedBoundary + 'attestation-options.json.source', import.meta.url), 'utf8'));
+}
+
+export async function stageDeployedSources(root, configDirectory) {
+  const prepared = await stagePreparedIntake(root);
+  const mapBytes = await fs.readFile(new URL('../../../' + deployedBoundary + 'source-map.json', import.meta.url));
+  const artifact = await deployedOptionsArtifact();
+  const { digest } = await import('../../../private_dot_config/opencode/attestation/shared/records.mjs');
+  assert.equal(artifact.enabled, false);
+  assert.equal(artifact.preparedSources.path, deployedBoundary + 'source-map.json');
+  assert.equal(artifact.preparedSources.sha256, digest(mapBytes).slice(7));
+  await fs.mkdir(path.join(root, deployedBoundary), { recursive: true });
+  await fs.writeFile(path.join(root, artifact.preparedSources.path), mapBytes);
+  const wrappers = [];
+  for (const id of ['agent-engineer', 'special-builder']) {
+    const rel = `private_dot_config/opencode/agent/${id}.md.tmpl`;
+    const includePath = preparedBoundary + `config-root/agents/${id}.md`;
+    const expected = Buffer.from(`{{- include "${includePath}" -}}\n`);
+    let actual;
+    try { actual = await fs.readFile(new URL('../../../' + rel, import.meta.url)); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (actual) assert.deepEqual(actual, expected);
+    wrappers.push({ path: rel, actual: Boolean(actual) });
+    await fs.mkdir(path.dirname(path.join(root, rel)), { recursive: true });
+    await fs.writeFile(path.join(root, rel), actual ?? expected);
+    await fs.mkdir(path.join(configDirectory, 'agent'), { recursive: true });
+    await fs.copyFile(path.join(root, includePath), path.join(configDirectory, 'agent', `${id}.md`));
+  }
+  return { ...prepared, map: JSON.parse(mapBytes), artifact, options: artifact.preparedSources, wrappers };
 }
 
 export async function stagePreparedIntake(root) {

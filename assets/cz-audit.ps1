@@ -678,10 +678,28 @@ function Invoke-BashSyntaxCheckPath([string]$Path) {
 }
 
 function Check-ShellFileRel([string]$fileRel) {
-  Invoke-BashSyntaxCheckPath $fileRel
+  $checkFile = $fileRel
+  $tempDir = $null
+  try {
+    if ($fileRel -like '*.sh.tmpl') {
+      $abs = Join-Path (Get-SourceDir) $fileRel
+      $tempRel = '.cz-audit/shell.' + [guid]::NewGuid().ToString('N')
+      $created = New-Item -ItemType Directory -Path (Join-Path $script:ROOT $tempRel) -ErrorAction Stop
+      $tempDir = $created.FullName
+      $checkFile = "$tempRel/rendered.sh"
+      Invoke-AuditCapture { Invoke-Cz @('execute-template', '-f', $abs, '--output', (Join-Path $script:ROOT $checkFile)) }
+      Invoke-AuditHandle -Check 'TEMPLATE' -Subject $fileRel -Advisory 0
+    }
 
-  Invoke-AuditCapture { Invoke-ShellCheck $fileRel }
-  Invoke-AuditResult -Check 'SHELLCHECK' -Subject $fileRel -Advisory 1
+    Invoke-BashSyntaxCheckPath $checkFile
+
+    Invoke-AuditCapture { Invoke-ShellCheck $checkFile }
+    Invoke-AuditResult -Check 'SHELLCHECK' -Subject $fileRel -Advisory 1
+  } finally {
+    if ($tempDir) {
+      Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction Stop
+    }
+  }
 }
 
 function Check-AnsibleFileRel([string]$fileRel) {

@@ -1,0 +1,68 @@
+{
+  "hostCommit": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
+  "repository": "https://github.com/anomalyco/opencode",
+  "sources": [
+    "packages/schema/src/config.ts",
+    "packages/schema/src/config/plugin.ts",
+    "packages/schema/src/config/experimental.ts",
+    "packages/core/src/config.ts",
+    "packages/core/src/config/normalize.ts",
+    "packages/core/src/config/plugin/skill.ts",
+    "packages/core/src/v1/config/migrate.ts",
+    "packages/core/src/v1/config/permission.ts"
+  ],
+  "skillDiscovery": ["skill", "skills"],
+  "legacySkillsPaths": "normalizes to native skills array",
+  "explicitOverlay": "global documents and Markdown precede explicit file; project sources follow it",
+  "maintenance": "one-time cutover and recovery; explicit exact-owned-file global retirements",
+  "ordinaryLaunch": "shared project source; no helper, root enrollment, receipt or project writes",
+  "localRuntimePackages": "four dependency-free compatibility packages; package metadata and complete relative import closure are explicit deployment targets",
+  "sharedProjectDependencies": {
+    "repositories": ["dotfiles", "agentic-tooling", "homelab-IaC"],
+    "packages": {"jsonc-parser": "3.3.1", "picomatch": "4.0.7"},
+    "nodeMinimumMajor": 24,
+    "pnpm": "11.0.8",
+    "frozenLockfile": true,
+    "scriptsAndHooksDisabled": true,
+    "credentialFreeIsolation": true,
+    "destination": "each enabled local review-loop package in each checkout or new worktree",
+    "responsibility": "explicit reviewed dependency preparation after checkout creation and before controlled first launch",
+    "ordinaryLaunchInstallation": false,
+    "committedNodeModules": false
+  },
+  "legacyConfig": "retained supported definitions normalize at load; permission insertion order is significant",
+  "agentPermissionOrder": {
+    "source": "configs/opencode-v2/macos-2.4.5/specialist-intake/overlays/global-root.jsonc.source",
+    "representation": "raw legacy agent object; no same-ID native whole-entry overlay",
+    "preservation": "declared agent, permission-entry and inner-pattern order retained",
+    "plannerAdditions": "execute deny then opencode_api deny follow the existing final task map on plan and plan-GPT-xhigh",
+    "nativeTranslation": "packages/core/src/v1/config/migrate.ts permissions() retains entry/pattern sequence; bash becomes shell and task becomes subagent"
+  },
+  "cliTheme": {
+    "sources": ["packages/tui/src/config/index.tsx", "packages/tui/src/context/theme.tsx", "services/site/src/docs/content/cli/theme.mdx"],
+    "modeOmitted": "unlocked; follows renderer themeMode, initially falling back to the supplied terminal mode",
+    "modeSystem": "unlocked terminal-following appearance; explicit system also releases an existing lock",
+    "modeDarkOrLight": "explicit color-mode lock",
+    "nameOmitted": "opencode",
+    "nameSystem": "terminal-derived palette; distinct from theme.mode system"
+  },
+  "depth": {"key": "experimental.subagent_depth", "selectedGlobal": 1},
+  "quota": {
+    "version": "6.3.0",
+    "commit": "9e1b654c68b90b9f5760c7207086ee49fc368f8a",
+    "repository": "https://github.com/slkiser/opencode-quota",
+    "sources": ["src/providers/registry.ts", "src/lib/provider-registration.ts", "src/settings/schema.ts", "src/settings/convert.ts", "src/core/provider-source.ts", "src/tui/status-line.tsx", "docs/readme/configuration.md"],
+    "registryCatalog": ["anthropic", "copilot", "openai", "anthropic-api", "openrouter", "cursor", "commandcode", "alibaba-coding-plan", "alibaba-token-plan", "google-gemini-cli", "google-agy", "zai", "zhipu", "minimax-coding-plan", "minimax-china-coding-plan", "kimi-code-plan-global", "kimi-code-plan-cn", "deepseek", "xai", "xiaomi", "opencode-go", "opencode", "ollama-cloud", "quota-providers"],
+    "settingsCatalog": ["anthropic", "copilot", "openai", "anthropic-api", "openrouter", "cursor", "commandcode", "alibaba-coding-plan", "alibaba-token-plan", "google-gemini-cli", "google-agy", "zai", "zhipu", "minimax-coding-plan", "minimax-china-coding-plan", "kimi-code-plan-global", "kimi-code-plan-cn", "deepseek", "xai", "xiaomi", "opencode-go", "opencode", "ollama-cloud", "custom"],
+    "registryToSettings": {"quota-providers": "custom"},
+    "idMapping": "offProviderId maps the aggregate registry ID to custom and leaves other IDs unchanged; checkProviders canonicalizes aliases and deduplicates",
+    "filter": "registryProviderIds excludes registry IDs by off.includes(offProviderId(id))",
+    "converter": "mapV5Values converts enabledProviders using the normalized PROVIDER_IDS settings-catalog complement",
+    "eligible": ["openai", "anthropic", "opencode-go"],
+    "complementScope": "exact normalized finite 6.3.0 settings catalog only",
+    "sidebarDifference": "expanded shows all windows; collapsed shows one row per provider",
+    "homeStatus": "statusLine.home is independent of the session statusLine.show switch"
+  },
+  "searchIntegrationMethod": "staged chatgpt-browser; operator must select actual supported browser or headless method before first launch",
+  "webfetch": "legacy grants retained as declarations; v2 has no standalone webfetch; direct fallback does not restore it"
+}

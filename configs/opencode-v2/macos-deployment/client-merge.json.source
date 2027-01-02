@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "target": "~/.config/opencode/cli.json",
+  "operation": "merge-private-preferences",
+  "preserveUnrelated": true,
+  "removeServerOwnedPackages": ["@tarquinen/opencode-dcp", "@slkiser/opencode-quota", "@mohak34/opencode-notifier"],
+  "appendPluginDirectives": ["-opencode.notifications"],
+  "theme": {"mode": "system"},
+  "serverInheritedClientExports": true
+}

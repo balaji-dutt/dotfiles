@@ -7,6 +7,7 @@ import { digest, portable } from '../../attestation/shared/records.mjs';
 
 const MIB = 1024 * 1024;
 const INTAKE = 'configs/opencode-v2/macos-2.4.5/specialist-intake/';
+const DEPLOYMENT = 'configs/opencode-v2/macos-deployment/';
 const OWNER_MANIFEST = 'acadacb02b5cc7f4a9339139ecc22fdfd2e8a614dce144b5c068d0ea3e515872';
 const DELIVERY = '2b25ddf1fab5d056a6819af59d8ec5176b9cc90a';
 const GENERATOR = 'e5c3140552da31b99e553acb0a49899a66c55d57';
@@ -131,7 +132,8 @@ export function markdownBody(text) {
     while (levels.at(-1).indent > indent) levels.pop();
     const level = levels.at(-1);
     if (level.indent !== indent || level.keys.has(key)) return undefined;
-    if (indent === 0 && !/^(?:description|mode|model|variant|hidden|color|steps|options|permission|permissions|temperature|top_p|tools)$/.test(key)) return undefined;
+    if (indent === 0 && !/^(?:description|mode|model|variant|reasoningEffort|hidden|color|steps|options|permission|permissions|temperature|top_p|tools)$/.test(key)) return undefined;
+    if (indent === 0 && key === 'reasoningEffort' && !/^(?:low|medium|high|xhigh|"(?:low|medium|high|xhigh)"|'(?:low|medium|high|xhigh)')$/.test(value)) return undefined;
     level.keys.add(key);
     if (value.startsWith('"')) {
       try { if (typeof JSON.parse(value) !== 'string') return undefined; } catch { return undefined; }
@@ -392,13 +394,24 @@ export function createSourceResolver(ctx, {
     const root = await step(io.realpath(owner)), actual = await step(io.realpath(sourceFile));
     const definition = relative(root, actual);
     if (!definition || definition !== relative(owner, sourceFile)) fail();
-    const loaded = await read(candidate.file), source = await read(sourceFile);
-    if (!loaded.equals(source)) fail();
+    const managedWrapper = ['agent-engineer', 'special-builder'].includes(agentID) && definition === `private_dot_config/opencode/agent/${agentID}.md.tmpl`;
+    const loaded = await read(candidate.file, MIB, false, true, managedWrapper), source = await read(sourceFile, MIB, false, true, managedWrapper);
     const text = loaded.toString('utf8');
+    const deployed = managedWrapper && preparedSources?.path === DEPLOYMENT + 'source-map.json';
+    if (managedWrapper && !deployed) fail();
+    const includePath = INTAKE + `config-root/agents/${agentID}.md`;
+    const wrapper = Buffer.from(`{{- include "${includePath}" -}}\n`);
+    let emittedSource = source;
+    if (deployed) {
+      if (!candidate.markdown || !nativeGenerated(text) || candidate.file !== path.join(path.resolve(configDirectory), 'agent', `${agentID}.md`) || !source.equals(wrapper)) fail();
+      spend();
+      emittedSource = await read(path.join(root, includePath), MIB, false, true, true);
+    }
+    if (!loaded.equals(emittedSource)) fail();
     const body = candidate.markdown ? markdownBody(text) : text.trim();
     if (!body || body !== system || /\{(?:env|file):/.test(body)) fail();
     const manifestFile = path.join(owner, '.agentic-tooling', 'generated-manifest.json');
-    const manifestBytes = await read(manifestFile, 4 * MIB, true);
+    const manifestBytes = await read(manifestFile, 4 * MIB, true, true, deployed);
     let pair = { sourceDefinition: definition, sourceDigest: digest(source) };
     const native = nativeGenerated(text);
     let preparedPair;
@@ -407,8 +420,8 @@ export function createSourceResolver(ctx, {
       const hex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
       const reference = value => exactKeys(value, ['version', 'commit']) && value.version === 'v2.4.5' && value.commit === REFERENCE;
       const manifestRef = value => exactKeys(value, ['path', 'sha256']) && value.path === INTAKE + 'metadata/preparation-manifest.json' && value.sha256 === OWNER_MANIFEST;
-      if (!exactKeys(preparedSources, ['path', 'sha256']) || preparedSources.path !== INTAKE + 'metadata/source-map.json' || !hex(preparedSources.sha256) ||
-          !['agent-engineer', 'special-builder'].includes(agentID) || definition !== INTAKE + `config-root/agents/${agentID}.md`) fail();
+      if (!exactKeys(preparedSources, ['path', 'sha256']) || preparedSources.path !== (deployed ? DEPLOYMENT + 'source-map.json' : INTAKE + 'metadata/source-map.json') || !hex(preparedSources.sha256) ||
+          !['agent-engineer', 'special-builder'].includes(agentID) || !deployed && definition !== includePath) fail();
       const metadata = async (rel, expected) => {
         spend();
         const bytes = await read(path.join(root, rel), 4 * MIB, false, true, true);
@@ -419,7 +432,7 @@ export function createSourceResolver(ctx, {
       };
       const map = await metadata(preparedSources.path, preparedSources.sha256);
       if (!exactKeys(map, ['schemaVersion', 'format', 'ownerDeliveryCommit', 'reference', 'ownerManifest', 'intake', 'files']) ||
-          map.schemaVersion !== 1 || map.format !== 'dotfiles-native-source-map' || map.ownerDeliveryCommit !== DELIVERY ||
+          map.schemaVersion !== 1 || map.format !== (deployed ? 'dotfiles-native-deployed-source-map' : 'dotfiles-native-source-map') || map.ownerDeliveryCommit !== DELIVERY ||
           !reference(map.reference) || !manifestRef(map.ownerManifest) || !exactKeys(map.intake, ['path', 'sha256']) ||
           map.intake.path !== INTAKE + 'metadata/intake.json' || !hex(map.intake.sha256) || !Array.isArray(map.files) || map.files.length !== 2) fail();
       const ownerManifest = await metadata(map.ownerManifest.path, OWNER_MANIFEST);
@@ -462,16 +475,19 @@ export function createSourceResolver(ctx, {
       if ([...skillCounts.values()].some(count => count !== 0)) fail();
       for (const id of ['agent-engineer', 'special-builder']) {
         const destination = INTAKE + `config-root/agents/${id}.md`, output = `reference-v2.4.5/agents/${id}.md`;
-        const row = map.files.find(row => row.path === destination);
+        const sourceWrapper = `private_dot_config/opencode/agent/${id}.md.tmpl`;
+        const row = map.files.find(row => row.path === (deployed ? sourceWrapper : destination));
         const adopted = intake.files.find(row => row.path === destination);
         const emitted = ownerManifest.outputs.find(row => row.path === output);
-        if (!exactKeys(row, ['path', 'outputPath', 'source', 'sourceDigest', 'digest']) || !adopted || !emitted ||
+        if (!exactKeys(row, ['path', 'outputPath', 'source', 'sourceDigest', 'digest', ...(deployed ? ['includePath', 'wrapperDigest', 'targetPath'] : [])]) || !adopted || !emitted ||
             row.outputPath !== output || row.source !== `agents/${id}.yaml` || emitted.source !== row.source ||
             !hex(emitted.sourceDigest) || !hex(emitted.digest) || row.sourceDigest !== 'sha256:' + emitted.sourceDigest || row.digest !== 'sha256:' + emitted.digest ||
             adopted.kind !== 'agent' || adopted.ownerOutputPath !== output || adopted.source !== row.source ||
             adopted.sourceDigest !== row.sourceDigest || adopted.digest !== row.digest) fail();
+        if (deployed && (row.includePath !== destination || row.targetPath !== `agent/${id}.md` ||
+            row.wrapperDigest !== digest(Buffer.from(`{{- include "${destination}" -}}\n`)))) fail();
         if (id === agentID) {
-          if (digest(source) !== row.digest) fail();
+          if (digest(emittedSource) !== row.digest || deployed && digest(source) !== row.wrapperDigest) fail();
           preparedPair = { sourceDefinition: row.source, sourceDigest: row.sourceDigest };
         }
       }
@@ -486,7 +502,7 @@ export function createSourceResolver(ctx, {
       const matches = [];
       for (const entry of manifest.files) {
         spend();
-        if (entry?.path === definition) matches.push(entry);
+        if (entry?.path === definition || deployed && entry?.path === includePath) matches.push(entry);
       }
       if (matches.length > 1) fail();
       if (matches.length) {

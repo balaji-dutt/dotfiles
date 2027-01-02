@@ -45,11 +45,15 @@ def _write_fake_chezmoi(fake_bin: Path) -> None:
 command_name=
 target_argument=
 take_target=0
+output_argument=
+take_output=0
 for argument do
   if [ "$take_target" = 1 ]; then target_argument=$argument; take_target=0; fi
+  if [ "$take_output" = 1 ]; then output_argument=$argument; take_output=0; fi
   case "$argument" in
     source-path|managed|execute-template|doctor|diff|apply) command_name=$argument ;;
     target-path) command_name=target-path; take_target=1 ;;
+    --output) take_output=1 ;;
   esac
 done
 
@@ -65,7 +69,19 @@ case "$command_name" in
     fi
     ;;
   managed) printf '%s\n' "${AUDIT_MANAGED:-}" ;;
-  execute-template) printf '%s\n' "${AUDIT_TEMPLATE_OUTPUT:-# rendered}" ;;
+  execute-template)
+    [ -z "${AUDIT_TEMPLATE_WARNING:-}" ] || printf '%s\n' "$AUDIT_TEMPLATE_WARNING" >&2
+    if [ -n "${AUDIT_TEMPLATE_FILE:-}" ]; then
+      if [ -n "$output_argument" ]; then
+        cp -- "$AUDIT_TEMPLATE_FILE" "$output_argument" || exit 98
+      else
+        cat -- "$AUDIT_TEMPLATE_FILE"
+      fi
+    else
+      printf '%s\n' "${AUDIT_TEMPLATE_OUTPUT:-# rendered}"
+    fi
+    exit "${AUDIT_TEMPLATE_RC:-0}"
+    ;;
   doctor)
     [ -z "${AUDIT_DOCTOR_OUTPUT:-}" ] || printf '%s\n' "$AUDIT_DOCTOR_OUTPUT" >&2
     exit "${AUDIT_DOCTOR_RC:-0}"
@@ -80,6 +96,8 @@ setlocal EnableExtensions EnableDelayedExpansion
 set "command_name="
 set "target_argument="
 set "take_target=0"
+set "output_argument="
+set "take_output=0"
 :arguments
 if "%~1"=="" goto dispatch
 >>"%AUDIT_CALL_LOG%" echo ARG=%~1
@@ -87,6 +105,11 @@ if "!take_target!"=="1" (
   set "target_argument=%~1"
   set "take_target=0"
 )
+if "!take_output!"=="1" (
+  set "output_argument=%~1"
+  set "take_output=0"
+)
+if "%~1"=="--output" set "take_output=1"
 if "%~1"=="source-path" set "command_name=source-path"
 if "%~1"=="target-path" (
   set "command_name=target-path"
@@ -112,7 +135,16 @@ if "!command_name!"=="target-path" (
   )
 )
 if "!command_name!"=="managed" echo %AUDIT_MANAGED%
-if "!command_name!"=="execute-template" echo # rendered
+if "!command_name!"=="execute-template" (
+  if defined AUDIT_TEMPLATE_WARNING 1>&2 echo %AUDIT_TEMPLATE_WARNING%
+  if defined AUDIT_TEMPLATE_FILE (
+    if defined output_argument (
+      copy /b "%AUDIT_TEMPLATE_FILE%" "!output_argument!" >nul
+      if errorlevel 1 exit /b 98
+    ) else type "%AUDIT_TEMPLATE_FILE%"
+  ) else echo # rendered
+  if defined AUDIT_TEMPLATE_RC exit /b %AUDIT_TEMPLATE_RC%
+)
 if "!command_name!"=="doctor" (
   if not "%AUDIT_DOCTOR_OUTPUT%"=="" 1>&2 echo %AUDIT_DOCTOR_OUTPUT%
   if not "%AUDIT_DOCTOR_RC%"=="" exit /b %AUDIT_DOCTOR_RC%
@@ -720,15 +752,101 @@ class CzAuditPowerShellTests(CzAuditFixture, AnsibleAuditCases, unittest.TestCas
         child_env = dict(env or self.env)
         paths = ('AUDIT_CALL_LOG', 'AUDIT_SOURCE_DIR', 'AUDIT_TARGET_DIR',
                  'CHEZMOI_SOURCE_DIR', 'CZ_AUDIT_LOGDIR', 'HOME', 'TMPDIR',
-                 'AUDIT_ANSIBLE_LOG', 'AUDIT_WRAPPER_LOG')
+                 'AUDIT_ANSIBLE_LOG', 'AUDIT_WRAPPER_LOG', 'AUDIT_TEMPLATE_FILE',
+                 'AUDIT_SHELLCHECK_INPUT')
         return self.backend.run(
             self.fixture.root, cwd=self.repo, script=self.repo / 'assets/cz-audit.ps1',
             args=(command, relsrc), environ=child_env, path_keys=paths,
             env_keys=(*paths, 'AUDIT_MANAGED', 'AUDIT_TEMPLATE_OUTPUT',
                       'AUDIT_DOCTOR_OUTPUT', 'AUDIT_DOCTOR_RC', 'CZ_AUDIT_STRICT_CHEZMOI_DOCTOR',
                       'AUDIT_SYNTAX_RC', 'AUDIT_LINT_RC', 'CZ_AUDIT_STRICT',
-                      'CZ_AUDIT_STRICT_ANSIBLE_LINT'),
+                       'CZ_AUDIT_STRICT_ANSIBLE_LINT', 'AUDIT_TEMPLATE_RC',
+                       'CZ_AUDIT_STRICT_SHELLCHECK', 'AUDIT_TEMPLATE_WARNING'),
         )
+
+    def test_repo_shell_template_renders_before_syntax_and_lint(self) -> None:
+        relsrc = 'private_dot_config/opencode/opencode-profile.sh.tmpl'
+        source = self.source / relsrc
+        source.parent.mkdir(parents=True)
+        render = self.fixture.root / 'rendered input.sh'
+        lint_input = self.fixture.root / 'shellcheck input.sh'
+        self.env.update(AUDIT_TEMPLATE_FILE=str(render), AUDIT_SHELLCHECK_INPUT=str(lint_input))
+        write_executable(
+            self.fixture.fake_bin / 'shellcheck',
+            '#!/bin/sh\ncp -- "$1" "$AUDIT_SHELLCHECK_INPUT"\n'
+            'printf "%s\\n" "fixture shellcheck finding"\nexit "${AUDIT_LINT_RC:-0}"\n',
+        )
+        if os.name == 'nt':
+            checker = self.fixture.fake_bin / 'shellcheck.py'
+            checker.write_text(
+                'import os, shutil, sys\n'
+                'shutil.copyfile(sys.argv[1], os.environ["AUDIT_SHELLCHECK_INPUT"])\n'
+                'print("fixture shellcheck finding")\n'
+                'sys.exit(int(os.environ.get("AUDIT_LINT_RC", "0")))\n', encoding='utf-8',
+            )
+            checker.with_suffix('.cmd').write_text(
+                f'@"{sys.executable}" "{checker}" %*\r\n@exit /b %ERRORLEVEL%\r\n', encoding='utf-8',
+            )
+        other = self.repo / '.cz-audit/other-owner'
+        other.parent.mkdir()
+        other.write_text('preserved', encoding='utf-8')
+        invalid_raw = '{{- if and (eq .chezmoi.os "windows") true }}\n{{ end }}\n'
+        valid_render = b'#!/bin/bash\nprintf executed > must-not-exist\n'
+        cases = (
+            (invalid_raw, valid_render, '0', '0', '0', '', True, True),
+            (invalid_raw, valid_render, '0', '0', '0', 'if then', True, True),
+            (invalid_raw, '#!/bin/bash\n# café\n:\n\n'.encode(), '0', '0', '0', '', True, True),
+            (invalid_raw, b'#!/bin/bash\n:', '0', '0', '0', '', True, True),
+            ('# {{ .value }}\n', b'if then\n', '0', '0', '0', '', False, False),
+            (invalid_raw, b'if true; then\r\n:\r\nfi\r\n', '0', '0', '0', '', False, False),
+            (invalid_raw, valid_render, '7', '0', '0', '', False, False),
+            (invalid_raw, valid_render, '0', '3', '0', '', True, True),
+            (invalid_raw, valid_render, '0', '3', '1', '', False, True),
+        )
+        for raw, rendered, render_rc, lint_rc, strict, warning, success, linted in cases:
+            with self.subTest(render_rc=render_rc, lint_rc=lint_rc, strict=strict, rendered=rendered, warning=warning):
+                source.write_bytes(raw.encode())
+                render.write_bytes(rendered)
+                self.call_log.unlink(missing_ok=True)
+                lint_input.unlink(missing_ok=True)
+                self.env.update(AUDIT_TEMPLATE_RC=render_rc, AUDIT_LINT_RC=lint_rc,
+                                CZ_AUDIT_STRICT_SHELLCHECK=strict, AUDIT_TEMPLATE_WARNING=warning)
+                result = self.run_audit('check', relsrc)
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                calls = _read_calls(self.call_log)
+                renders = [call for call in calls if 'execute-template' in call]
+                self.assertEqual(len(renders), 1, calls)
+                self.assertEqual(renders[0][:2], ['--source', self.backend.path(self.fixture.root, self.source)])
+                self.assertEqual(renders[0][3:5], ['-f', self.backend.path(self.fixture.root, source)])
+                self.assertEqual(renders[0][-2], '--output')
+                output_path = renders[0][-1]
+                self.assertTrue(output_path.endswith('/rendered.sh') or output_path.endswith('\\rendered.sh'))
+                self.assertFalse(any('apply' in call or 'diff' in call for call in calls))
+                self.assertEqual(lint_input.exists(), linted)
+                if linted:
+                    self.assertEqual(lint_input.read_bytes(), rendered)
+                if lint_rc == '3' and strict == '0':
+                    log = self.fixture.root / 'audit logs/SHELLCHECK.private_dot_config_opencode_opencode-profile.sh.tmpl.log'
+                    self.assertIn('fixture shellcheck finding', log.read_text(encoding='utf-8-sig'))
+                self.assertEqual(source.read_bytes(), raw.encode())
+                self.assertEqual(render.read_bytes(), rendered)
+                self.assertEqual(list(other.parent.iterdir()), [other])
+                self.assertEqual(other.read_text(encoding='utf-8'), 'preserved')
+                self.assertFalse((self.repo / 'must-not-exist').exists())
+
+        raw_script = self.repo / relsrc.removesuffix('.tmpl')
+        raw_script.parent.mkdir(parents=True)
+        raw_script.write_bytes(valid_render)
+        self.call_log.unlink()
+        self.env.update(AUDIT_TEMPLATE_RC='7', AUDIT_LINT_RC='0', CZ_AUDIT_STRICT_SHELLCHECK='0')
+        result = self.run_audit('check', relsrc.removesuffix('.tmpl'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = _read_calls(self.call_log)
+        self.assertFalse(any('execute-template' in call or 'apply' in call or 'diff' in call for call in calls))
+        self.assertEqual(lint_input.read_bytes(), valid_render)
+        self.assertEqual(raw_script.read_bytes(), valid_render)
+        self.assertEqual(list(other.parent.iterdir()), [other])
+        self.assertFalse((self.repo / 'must-not-exist').exists())
 
     def test_classification_normalization_matches_posix_contract(self) -> None:
         cases = {

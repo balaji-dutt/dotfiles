@@ -394,7 +394,8 @@ concurrency, lifecycle, resource and configuration cases are fixture evidence,
 not native-host/provider/OAuth qualification. Scripted ancestry I/O answers every
 outside-scratch query synthetically; path traces verify that no ambient private
 configuration, ancestor Markdown bodies or unrelated reference targets are read.
-This package is unregistered, default-disabled and unapplied; active v1 is unchanged.
+Default package options remain disabled and unapplied. The default-off Darwin
+selection registers/enables the package in staged source only; active v1 is unchanged.
 
 #### V2 prepared specialist source map
 
@@ -442,9 +443,46 @@ Acceptance requires all of the following within existing bounded reads/rechecks:
 The pair is the owner's canonical `source` / `sourceDigest`, not an overlay or
 rendered-output hash. Output verification is an intake condition, not retroactive
 integrity enforcement on previously accepted divergent legacy generated agents.
-No owner checkout is required at observation time. Future relocation requires
-regeneration and validation of the exact destination map; the inactive tree is
-not already deployed.
+No owner checkout is required at observation time. The inactive intake is not
+already deployed. The separately bounded managed layout below permits only its
+two exact include wrappers; other relocations require explicit validation.
+
+##### Managed deployment map and include wrappers
+
+The current source-stage deployment options are
+`configs/opencode-v2/macos-deployment/attestation-options.json.source`. Their flat
+`preparedSources` selects `configs/opencode-v2/macos-deployment/source-map.json`
+with raw SHA-256
+`488faa446fdb8892f861271e2eb693c8fcff98df77bb409bfaf6eb9fb3069e83`.
+The options artifact is disabled; the Darwin-selected server template explicitly
+enables it. The global selector remains default-off, so neither source artifact
+establishes live activation.
+
+This schema-1 `dotfiles-native-deployed-source-map` binds **exactly two** rows:
+
+| Source-state wrapper | Installed path relative to the verified config directory |
+| --- | --- |
+| `private_dot_config/opencode/agent/agent-engineer.md.tmpl` | `agent/agent-engineer.md` |
+| `private_dot_config/opencode/agent/special-builder.md.tmpl` | `agent/special-builder.md` |
+
+Each wrapper must be the exact single include directive for its matching
+`configs/opencode-v2/macos-2.4.5/specialist-intake/config-root/agents/<id>.md`,
+including the approved whitespace/newline, and match the row's `wrapperDigest`.
+The row also binds `targetPath`, `includePath`, owner `outputPath`, canonical
+`source` / `sourceDigest` and emitted `digest`. The installed Markdown must equal
+the unchanged included payload bytes, whose emitted digest is checked separately
+from the wrapper. Effective body equality and the bounded native-frontmatter
+checks still apply. No template evaluation or arbitrary include is authorized.
+
+The map pins the same immutable owner manifest and intake as above, including
+intake raw SHA-256
+`c549d07d5e3b413997a1c41593bfb2c8819eea562f802b6ee9074196efe2b0fe`.
+Owner delivery, generator and native reference identities remain distinct. The
+already verified chezmoi source-owner mapping supplies authority; options, a map
+or an ancestor cannot promote a root. Missing/wrong mapping, wrapper, target,
+payload, body or metadata omits both fields without handwritten fallback.
+Consulted files remain subject to the same bounded rechecks. This adds no source
+route for skills, overlays, arbitrary templates or generated consumers elsewhere.
 
 The point-time contract above remains authoritative: first verified or
 unavailable observation freezes, ancestors/modes are negative-only, outstanding
@@ -461,8 +499,14 @@ byte-identical executable temporary copy of the unmodified wrapper and real
 disposable Git. Negative metadata/body/mutation, unavailable freeze/new-ID
 recovery, privacy, drain and legacy regressions remain offline fixtures with
 synthetic ancestry and denied external network, not native-host qualification.
+Managed-layout fixtures also exercise both IDs with ordinary and synthetic
+Claude Agent producers through the unmodified wrapper into real disposable Git,
+plus wrong-map/wrapper/body and competing-definition omissions. They retain
+point-time assurance, frozen unavailable results, actual-drain accounting,
+negative-only ancestors and all existing limits; they do not qualify a live host.
 The [Mac runbook](automation/opencode-v2-macos-cutover.md#consumer-intake-and-source-qualification)
-owns intake/composition recipes, results and remaining readiness decisions.
+owns intake/composition and remaining readiness decisions; current source-check
+evidence is recorded in `docs/automation/opencode-v2-status.md`.
 
 ### Evidence and limits
 

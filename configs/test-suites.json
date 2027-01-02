@@ -548,6 +548,22 @@
       "requires": ["chezmoi", "node"]
     },
     {
+      "id": "opencode-macos-deployment",
+      "suites": ["fast", "integration", "platform", "render"],
+      "argv": ["{python}", "-m", "unittest", "tests.test_opencode_macos_deployment"],
+      "covers": ["tests/test_opencode_macos_deployment.py"],
+      "platforms": ["linux", "macos", "wsl2"],
+      "requires": ["bash", "chezmoi", "git"]
+    },
+    {
+      "id": "opencode-macos-operator",
+      "suites": ["fast", "integration", "provenance"],
+      "argv": ["{python}", "-m", "unittest", "tests.test_opencode_macos_operator"],
+      "covers": ["tests/test_opencode_macos_operator.py"],
+      "platforms": ["linux", "macos", "wsl2"],
+      "requires": ["git"]
+    },
+    {
       "id": "opencode-plugin-runtime",
       "suites": ["fast", "integration"],
       "argv": ["{python}", "-m", "unittest", "tests.test_opencode_plugin_runtime", "tests.test_opencode_dcp_runtime"],

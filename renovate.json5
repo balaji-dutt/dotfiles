@@ -105,7 +105,7 @@
     {
       "customType": "regex",
       "managerFilePatterns": [
-        "/^private_dot_config\\/opencode\\/opencode\\.jsonc$/",
+        "/^configs\\/opencode-v2\\/macos-deployment\\/v1\\/opencode\\.jsonc\\.source$/",
         "/^private_dot_config\\/opencode\\/tui\\.json$/",
         "/^private_Documents\\/development\\/container-dotfiles\\/dotfiles\\/private_dot_config\\/opencode\\/opencode\\.jsonc$/",
         "/^private_Documents\\/development\\/container-dotfiles\\/dotfiles\\/private_dot_config\\/opencode\\/tui\\.json$/"
@@ -193,7 +193,7 @@
     {
       "matchManagers": ["custom.regex"],
       "matchFileNames": [
-        "private_dot_config/opencode/opencode.jsonc",
+        "configs/opencode-v2/macos-deployment/v1/opencode.jsonc.source",
         "private_dot_config/opencode/tui.json",
         "private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/opencode.jsonc",
         "private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/tui.json"
@@ -205,7 +205,7 @@
     {
       "matchManagers": ["custom.regex"],
       "matchFileNames": [
-        "private_dot_config/opencode/opencode.jsonc",
+        "configs/opencode-v2/macos-deployment/v1/opencode.jsonc.source",
         "private_dot_config/opencode/tui.json",
         "private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/opencode.jsonc",
         "private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/tui.json"
@@ -216,7 +216,7 @@
     {
       "matchManagers": ["custom.regex"],
       "matchFileNames": [
-        "private_dot_config/opencode/opencode.jsonc",
+        "configs/opencode-v2/macos-deployment/v1/opencode.jsonc.source",
         "private_dot_config/opencode/tui.json",
         "private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/opencode.jsonc",
         "private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/tui.json"
@@ -249,7 +249,7 @@
       "matchDepNames": ["@tarquinen/opencode-dcp"],
       "matchFileNames": [
         "configs/host-ai-plugin-refresh.jsonc",
-        "private_dot_config/opencode/opencode.jsonc",
+        "configs/opencode-v2/macos-deployment/v1/opencode.jsonc.source",
         "private_dot_config/opencode/tui.json",
         "private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/opencode.jsonc",
         "private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/tui.json"
@@ -270,7 +270,7 @@
       "matchDepNames": ["@slkiser/opencode-quota"],
       "matchFileNames": [
         "configs/host-ai-plugin-refresh.jsonc",
-        "private_dot_config/opencode/opencode.jsonc",
+        "configs/opencode-v2/macos-deployment/v1/opencode.jsonc.source",
         "private_dot_config/opencode/tui.json",
         "private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/opencode.jsonc",
         "private_Documents/development/container-dotfiles/dotfiles/private_dot_config/opencode/tui.json"
